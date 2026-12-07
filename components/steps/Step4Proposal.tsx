@@ -1,0 +1,360 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  ArrowRight,
+  Loader2,
+  Presentation,
+  Zap,
+  SlidersHorizontal,
+  ChevronDown,
+  Sparkles,
+} from "lucide-react";
+import { ExportDocFormat, PageLayoutMode } from "@/types/project";
+import { WorkBuddyArtifact, WorkBuddyDispatchJob, WorkBuddyDispatchTarget, WorkBuddySlideFocusRequest } from "@/types/workbuddy";
+import { useProjectStore } from "@/lib/store/projectStore";
+import { FormatOptionsBar } from "./FormatOptionsBar";
+import { RagReferencePicker } from "@/components/workbuddy/RagReferencePicker";
+import { WorkBuddyArtifactViewer } from "@/components/workbuddy/WorkBuddyArtifactViewer";
+import { WorkBuddyDispatchBanner } from "@/components/workbuddy/WorkBuddyDispatchBanner";
+import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
+
+interface Step4ProposalProps {
+  generatingKey: string | null;
+  exportingFormat: string | null;
+  workBuddyArtifacts?: WorkBuddyArtifact[];
+  workBuddyJob?: WorkBuddyDispatchJob | null;
+  workBuddyFocusSlide?: WorkBuddySlideFocusRequest | null;
+  onWorkBuddyFocusConsumed?: (nonce: string) => void;
+  workBuddyPendingTaskPath?: string;
+  workBuddyInboxDir?: string;
+  dispatchingWorkBuddy?: boolean;
+  onDispatchWorkBuddy?: () => void;
+  onVisualRemodelWorkBuddy?: (artifact: WorkBuddyArtifact) => void;
+  onSyncWorkBuddySession?: (
+    sessionId: string,
+    jobId: string,
+    target: WorkBuddyDispatchTarget
+  ) => Promise<void>;
+  onCancelWorkBuddyJob?: (jobId: string) => void;
+  onOpenWorkBuddy?: () => void;
+  onImportWorkBuddyArtifact?: (artifact: WorkBuddyArtifact) => void;
+  onRemoveWorkBuddyArtifact?: (fileName: string) => void;
+  onGenerateFullProposal: () => void;
+  onUpdateAffectedSections: () => void;
+  onRefineSection: (
+    sectionKey: string,
+    sectionTitle: string,
+    currentContent: string,
+    mode: "rewrite" | "expand" | "condense" | "custom",
+    customInstruction?: string
+  ) => Promise<void>;
+  onExportProposal: (format: "docx" | "pptx" | "pdf" | "md") => void;
+  onConfirmToStep5: () => void;
+}
+
+export function Step4Proposal({
+  generatingKey,
+  workBuddyArtifacts = [],
+  workBuddyJob,
+  workBuddyFocusSlide = null,
+  onWorkBuddyFocusConsumed,
+  workBuddyPendingTaskPath,
+  workBuddyInboxDir,
+  dispatchingWorkBuddy = false,
+  onDispatchWorkBuddy,
+  onVisualRemodelWorkBuddy,
+  onSyncWorkBuddySession,
+  onCancelWorkBuddyJob,
+  onOpenWorkBuddy,
+  onRemoveWorkBuddyArtifact,
+  onConfirmToStep5,
+}: Step4ProposalProps) {
+  const exportPreferences = useProjectStore((s) => s.getCurrentProject().exportPreferences);
+  const destination = useProjectStore((s) => s.getCurrentProject().form.destination);
+  const courseTheme = useProjectStore((s) => s.getCurrentProject().form.courseTheme);
+  const formDays = useProjectStore((s) => s.getCurrentProject().form.days);
+  const itineraryLen = useProjectStore((s) => s.getCurrentProject().plan?.itinerary.length || 0);
+  const ragBaseUrl = useProjectStore((s) => s.settings.ragBaseUrl);
+  const updateExportPreferences = useProjectStore((s) => s.updateExportPreferences);
+
+  const selectedFormats: ExportDocFormat[] = exportPreferences?.proposalFormats || ["docx", "pptx"];
+  const selectedLayout: PageLayoutMode = exportPreferences?.proposalPageLayout || "landscape_16_9";
+  const selectedPageCount: number = exportPreferences?.proposalPageCount || 0;
+  const selectedRefIds = exportPreferences?.proposalReferenceIds;
+  const structureOverride = (exportPreferences?.proposalStructureOverride || "").trim();
+  const isOneDayTour = Math.max(1, formDays || itineraryLen || 1) === 1;
+
+  const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
+  const [showConfigDrawer, setShowConfigDrawer] = useState(false);
+
+  const hasArtifacts = workBuddyArtifacts.length > 0;
+  const showJobBanner = Boolean(
+    workBuddyJob &&
+      dismissedJobId !== workBuddyJob.id &&
+      (workBuddyJob.status !== "completed" || !hasArtifacts)
+  );
+  const layoutSummary = selectedLayout === "portrait_a4" ? "竖版 A4" : "横版 16:9";
+  const formatSummary = selectedFormats.map((f) => f.toUpperCase()).join(" / ");
+
+  const toggleFormat = (fmt: ExportDocFormat) => {
+    const exists = selectedFormats.includes(fmt);
+    const next = exists
+      ? selectedFormats.length > 1
+        ? selectedFormats.filter((x) => x !== fmt)
+        : selectedFormats
+      : [...selectedFormats, fmt];
+    updateExportPreferences({ proposalFormats: next });
+  };
+
+  const structureStatusLine = (
+    <div
+      className={`px-3 py-2 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+        structureOverride
+          ? "bg-[#FFF9EE] border-[#F5D7A4] text-[#92400E]"
+          : "bg-[#F7F7F5] border-[#E8E6E1] text-[#52524E]"
+      }`}
+    >
+      <div className="min-w-0 flex-1">
+        {structureOverride ? (
+          <span>
+            <strong className="text-[#B45309]">✨ 已启用对话定制 PPT 结构：</strong>
+            <span className="text-[#151514]">
+              {structureOverride.replace(/\s+/g, " ").slice(0, 120)}
+              {structureOverride.length > 120 ? "..." : ""}
+            </span>
+          </span>
+        ) : (
+          <span>
+            <strong className="text-[#151514]">🔒 标杆实拍 PPT 固定体系：</strong>
+            真实纪实实拍 + 一页多图拼贴 + 全套统一暖纸白底色（
+            {isOneDayTour ? "一日按小时时段与活动站点展开" : `${formDays || 3}日按天逐天展开`}）
+            <span className="text-[#8C8A84] ml-1.5">（如需调整或修改任意单页，直接在左侧 AI 对话栏下指令即可）</span>
+          </span>
+        )}
+      </div>
+      {structureOverride && (
+        <button
+          type="button"
+          onClick={() =>
+            updateExportPreferences({
+              proposalStructureOverride: "",
+              proposalStructureOverrideUpdatedAt: new Date().toISOString(),
+            })
+          }
+          className="shrink-0 px-2 py-0.5 rounded-md bg-white border border-[#F5D7A4] text-[#B45309] font-medium hover:bg-[#FEF1D6]"
+        >
+          恢复默认结构
+        </button>
+      )}
+    </div>
+  );
+
+  // 顶部极简控制栏（参数与参考样板默认折叠）
+  const studioControlBar = (
+    <div className="liquid-glass-card liquid-glass-sheen rounded-[22px] overflow-hidden">
+      <div className="relative z-10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-[#FFF9EE] border border-[#F5D7A4] text-[#C97A16] flex items-center justify-center shrink-0">
+            <Presentation className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-extrabold text-[#151514] tracking-tight">④ 研学方案演播厅</h2>
+              <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E8E6E1] text-[#52524E] font-semibold">
+                {formatSummary} · {layoutSummary}
+                {selectedPageCount > 0 ? ` · ${selectedPageCount}页` : ""}
+              </span>
+              {structureOverride ? (
+                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#FFF9EE] text-[#B45309] font-bold border border-[#F5D7A4]">
+                  ✨ 自定义结构
+                </span>
+              ) : (
+                <span className="hidden sm:inline-flex text-[11px] px-2.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#047857] font-semibold border border-[#A7F3D0]">
+                  纪实多图标准版
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-expanded={showConfigDrawer}
+            onClick={() => setShowConfigDrawer((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+              showConfigDrawer ? "liquid-btn-sky" : "liquid-btn-ghost"
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            生成参数与参考样板
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                showConfigDrawer ? "rotate-180" : "rotate-0"
+              }`}
+            />
+          </button>
+
+          {onDispatchWorkBuddy && (
+            <button
+              onClick={onDispatchWorkBuddy}
+              disabled={dispatchingWorkBuddy}
+              className="liquid-btn-sky inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold disabled:opacity-50"
+            >
+              {dispatchingWorkBuddy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Zap className="w-3.5 h-3.5" />
+              )}
+              {hasArtifacts ? "重新生成方案" : "提交 WorkBuddy 生成"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <SmoothCollapse open={showConfigDrawer} durationMs={220} unmountWhenClosed>
+        <div className="relative z-10 px-4 py-3.5 border-t border-[#EAE8E2] bg-[#FAF9F7] space-y-2.5">
+          <FormatOptionsBar
+            title="方案交付格式："
+            selected={selectedFormats}
+            onToggle={toggleFormat}
+            pageLayout={selectedLayout}
+            onChangePageLayout={(mode) => updateExportPreferences({ proposalPageLayout: mode })}
+            pageCount={selectedPageCount}
+            onChangePageCount={(count) => updateExportPreferences({ proposalPageCount: count })}
+            compact
+          />
+          <RagReferencePicker
+            target="proposal"
+            destination={destination}
+            courseTheme={courseTheme}
+            days={formDays}
+            formats={selectedFormats}
+            ragBaseUrl={ragBaseUrl}
+            selectedIds={selectedRefIds}
+            onChangeSelectedIds={(ids) => updateExportPreferences({ proposalReferenceIds: ids })}
+          />
+          {structureStatusLine}
+        </div>
+      </SmoothCollapse>
+    </div>
+  );
+
+  // 已有 PPT / 方案成品：极简纯粹的演播厅 + 左侧 AI 对话协同
+  if (hasArtifacts) {
+    return (
+      <div className="space-y-4">
+        {studioControlBar}
+
+        {showJobBanner && workBuddyJob && (
+          <WorkBuddyDispatchBanner
+            job={workBuddyJob}
+            pendingTaskFilePath={workBuddyPendingTaskPath}
+            inboxDir={workBuddyInboxDir}
+            onOpenConfig={() => onOpenWorkBuddy?.()}
+            onSyncSession={onSyncWorkBuddySession}
+            onCancelJob={(id) => onCancelWorkBuddyJob?.(id)}
+            onDismiss={() => setDismissedJobId(workBuddyJob.id)}
+          />
+        )}
+
+        <WorkBuddyArtifactViewer
+          artifacts={workBuddyArtifacts}
+          sectionLabel="《研学方案》"
+          remodeling={dispatchingWorkBuddy}
+          focusSlide={workBuddyFocusSlide}
+          onFocusConsumed={onWorkBuddyFocusConsumed}
+          onVisualRemodel={onVisualRemodelWorkBuddy}
+          onRemoveArtifact={onRemoveWorkBuddyArtifact}
+        />
+
+        {/* 简洁底部：AI 协同提示 + 进入下一步 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#FFF9EE] border border-[#F5D7A4] text-[11.5px] text-[#92400E] font-medium">
+            <Sparkles className="w-3.5 h-3.5 text-[#C97A16] shrink-0" />
+            <span>
+              需要修改任意一页？直接在左侧 AI 对话栏说「改第 X 页…」「重画第 X 张图」即可实时生成并同步到本演播厅
+            </span>
+          </div>
+
+          <button
+            onClick={onConfirmToStep5}
+            disabled={Boolean(generatingKey)}
+            className="liquid-btn-sky inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold disabled:opacity-50"
+          >
+            下一步：生成《研学手册》
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 尚无任何方案成品时的首次启动引导卡
+  return (
+    <div className="space-y-4">
+      {showJobBanner && workBuddyJob && (
+        <WorkBuddyDispatchBanner
+          job={workBuddyJob}
+          pendingTaskFilePath={workBuddyPendingTaskPath}
+          inboxDir={workBuddyInboxDir}
+          onOpenConfig={() => onOpenWorkBuddy?.()}
+          onSyncSession={onSyncWorkBuddySession}
+          onCancelJob={(id) => onCancelWorkBuddyJob?.(id)}
+          onDismiss={() => setDismissedJobId(workBuddyJob.id)}
+        />
+      )}
+
+      <div className="liquid-glass-card liquid-glass-sheen rounded-[26px] p-8 md:p-10 text-center space-y-5">
+        <div className="relative z-10 w-12 h-12 rounded-2xl bg-[#FFF9EE] border border-[#F5D7A4] text-[#C97A16] flex items-center justify-center mx-auto">
+          <Presentation className="w-6 h-6" />
+        </div>
+        <div className="relative z-10 space-y-1.5 max-w-lg mx-auto">
+          <h3 className="text-base font-extrabold text-[#151514]">准备生成《研学旅行实施方案》</h3>
+          <p className="text-xs text-[#52524E] leading-relaxed">
+            默认按「真实纪实实拍 + 一页多图拼贴 + 全套统一暖纸白底色」生成高颜值演示方案，生成后可直接在演播厅预览并通过左侧 AI 对话实时修改任意单页
+          </p>
+        </div>
+        <div className="relative z-10 max-w-2xl mx-auto text-left space-y-2.5">
+          <FormatOptionsBar
+            title="选择方案交付格式："
+            selected={selectedFormats}
+            onToggle={toggleFormat}
+            pageLayout={selectedLayout}
+            onChangePageLayout={(mode) => updateExportPreferences({ proposalPageLayout: mode })}
+            pageCount={selectedPageCount}
+            onChangePageCount={(count) => updateExportPreferences({ proposalPageCount: count })}
+          />
+          <RagReferencePicker
+            target="proposal"
+            destination={destination}
+            courseTheme={courseTheme}
+            days={formDays}
+            formats={selectedFormats}
+            ragBaseUrl={ragBaseUrl}
+            selectedIds={selectedRefIds}
+            onChangeSelectedIds={(ids) => updateExportPreferences({ proposalReferenceIds: ids })}
+          />
+          {structureStatusLine}
+        </div>
+        <div className="relative z-10 flex flex-wrap items-center justify-center gap-3 pt-1">
+          {onDispatchWorkBuddy && (
+            <button
+              onClick={onDispatchWorkBuddy}
+              disabled={dispatchingWorkBuddy}
+              className="liquid-btn-sky inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold disabled:opacity-60"
+            >
+              {dispatchingWorkBuddy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Zap className="w-4 h-4" />
+              )}
+              提交 WorkBuddy 生成演示方案
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

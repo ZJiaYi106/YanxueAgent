@@ -1,0 +1,912 @@
+"use client";
+
+import React, { memo, useCallback, useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import {
+  ArrowDown,
+  ArrowUp,
+  Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  ChevronDown,
+  MessageSquareText,
+} from "lucide-react";
+import { ChatActionButton, ChatMessage, StepId } from "@/types/project";
+import { useProjectStore } from "@/lib/store/projectStore";
+import { generateId } from "@/lib/utils";
+import { LiquidIcon } from "@/components/ui/LiquidIcon";
+import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
+
+interface StudioChatSidebarProps {
+  collapsed: boolean;
+  width: number;
+  onToggleCollapse: () => void;
+  onResizeWidth: (nextWidth: number) => void;
+  onActionTrigger: (action: string, payload?: Record<string, unknown>) => void;
+  onNotify?: (msg: string) => void;
+  isBusy?: boolean;
+  statusBannerText?: string | null;
+}
+
+const STEP_SHORT_NAME: Record<StepId, string> = {
+  1: "需求采集",
+  2: "智能规划",
+  3: "资源报价",
+  4: "研学方案",
+  5: "研学手册",
+  6: "质检交付",
+};
+
+const STEP_PLACEHOLDER_MAP: Record<number, string> = {
+  1: "一句话描述需求自动填表（学校、年级人数、目的地、天数、预算）...",
+  2: "直接输入时间/行程/课程修改要求，右侧「行程框架」即时同步...",
+  3: "询问供应商匹配、报价结构或预算核查建议...",
+  4: "引导修改 PPT 结构（默认四段式）或提出方案修订要求...",
+  5: "直接说要修改手册哪一页的配色、配图或内容（如「全部改成清新绿」「封面换实景图」）...",
+  6: "提出质检修正或导出交付指令...",
+};
+
+const STEP_QUICK_CHIPS: Record<StepId, Array<{ label: string; prompt?: string; action?: string }>> = {
+  1: [
+    { label: "北京科技3日示例", action: "fill_demo_bj" },
+    { label: "西安文化4日示例", action: "fill_demo_xa" },
+    { label: "杭州生态3日示例", action: "fill_demo_hz" },
+  ],
+  2: [
+    {
+      label: "按精确时间改行程",
+      prompt:
+        "行程上，早上7:30集合，8:00出发，9:00到达，9:30-11:30核心场馆探究，12:00-13:00营养午餐，13:30-15:30动手实践工坊，16:00返程。",
+    },
+    { label: "同步进入资源匹配", action: "goto_step3" },
+  ],
+  3: [
+    { label: "进入方案生成", action: "generate_step4_proposal" },
+    { label: "查看预算提醒", prompt: "请帮我核查当前预算与目标预算的差额，给出不编造价格的调整建议。" },
+  ],
+  4: [
+    {
+      label: "调整 PPT 结构",
+      prompt: "请帮我修改研学方案PPT结构：在第2页课程背景之后增加1页安全护航承诺，其余保持默认四段式结构。",
+    },
+    { label: "恢复默认四段式", prompt: "恢复研学方案PPT默认结构" },
+    { label: "WorkBuddy 生成", action: "dispatch_proposal_workbuddy" },
+  ],
+  5: [
+    { label: "生成学生手册", action: "gen_handbook_student" },
+    { label: "进入质检交付", action: "goto_step6" },
+  ],
+  6: [{ label: "一键导出全套", action: "export_all_zip" }],
+};
+
+const REMARK_PLUGINS = [remarkGfm];
+
+/**
+ * 独立 memo 化的单条消息气泡：打字或流式输出新消息时，历史 Markdown 气泡零重解析、零重绘
+ */
+const ChatMessageBubble = memo(function ChatMessageBubble({
+  msg,
+  disabled,
+  onActionTrigger,
+}: {
+  msg: ChatMessage;
+  disabled: boolean;
+  onActionTrigger: (action: string, payload?: Record<string, unknown>) => void;
+}) {
+  const isUser = msg.role === "user";
+  const stepLabel = msg.step ? STEP_SHORT_NAME[msg.step] : null;
+
+  return (
+    <div className={`flex flex-col gap-1.5 ${isUser ? "items-end" : "items-start"}`}>
+      <div
+        className={`flex items-center gap-1.5 text-[10px] text-[#8C8A84] px-1.5 ${
+          isUser ? "flex-row-reverse" : ""
+        }`}
+      >
+        <span className="font-bold text-[#52524E]">{isUser ? "我" : "研学总策划"}</span>
+        {stepLabel && (
+          <span className="px-1.5 py-0.5 rounded-full bg-white border border-[#E8E6E1] text-[#6B6A65] text-[9px] font-semibold">
+            {stepLabel}
+          </span>
+        )}
+      </div>
+
+      <div
+        className={`max-w-[92%] rounded-[20px] px-3.5 py-2.5 text-[12.5px] leading-relaxed ${
+          isUser ? "liquid-btn-sky rounded-tr-md" : "liquid-glass-subtle text-[#151514] rounded-tl-md"
+        }`}
+      >
+        {msg.content ? (
+          isUser ? (
+            <p className="whitespace-pre-wrap break-words font-medium">{msg.content}</p>
+          ) : (
+            <div className="prose-study text-[12.5px] [&_p]:mb-1.5 [&_p:last-child]:mb-0 [&_ul]:my-1 [&_ol]:my-1 [&_table]:text-[11px] [&_table]:my-2">
+              <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>{msg.content}</ReactMarkdown>
+            </div>
+          )
+        ) : (
+          <span className="inline-flex items-center gap-2 text-[#78716C] text-xs py-0.5">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C97A16]" />
+            正在执行您的指令...
+          </span>
+        )}
+      </div>
+
+      {!isUser && msg.actionButtons && msg.actionButtons.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-0.5 pl-0.5">
+          {msg.actionButtons.map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => onActionTrigger(btn.action, btn.payload)}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                btn.variant === "primary"
+                  ? "liquid-btn-sky"
+                  : btn.variant === "secondary"
+                  ? "liquid-btn-pink-accent"
+                  : "liquid-btn-ghost"
+              }`}
+            >
+              {btn.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/**
+ * 独立隔离的底部输入区：用户按键只重绘这一个小组件，绝不触发上方几十条 Markdown 消息重渲染！
+ */
+const ChatComposer = memo(function ChatComposer({
+  currentStep,
+  sending,
+  isBusy,
+  onSend,
+  onActionTrigger,
+}: {
+  currentStep: StepId;
+  sending: boolean;
+  isBusy: boolean;
+  onSend: (text: string, images: string[]) => void;
+  onActionTrigger: (action: string, payload?: Record<string, unknown>) => void;
+}) {
+  const [input, setInput] = useState("");
+  const [pendingImages, setPendingImages] = useState<string[]>([]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const quickChips = STEP_QUICK_CHIPS[currentStep] || [];
+
+  // 图片压缩：长边≤1568px、JPEG 0.85——兼顾视觉识别精度与请求体积
+  const compressImageFile = useCallback((file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        const maxEdge = 1568;
+        const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return reject(new Error("canvas unavailable"));
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", 0.85));
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        reject(new Error("图片读取失败"));
+      };
+      img.src = objUrl;
+    });
+  }, []);
+
+  const addImageFiles = useCallback(
+    async (files: File[]) => {
+      const imageFiles = files.filter((f) => f.type.startsWith("image/"));
+      if (imageFiles.length === 0) return;
+      const compressed = await Promise.all(imageFiles.map((f) => compressImageFile(f).catch(() => null)));
+      setPendingImages((prev) => {
+        const next = [...prev];
+        for (const url of compressed) {
+          if (url && next.length < 4) next.push(url);
+        }
+        return next;
+      });
+    },
+    [compressImageFile]
+  );
+
+  const syncHeight = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(124, Math.max(38, el.scrollHeight))}px`;
+  }, []);
+
+  const submitCurrent = useCallback(() => {
+    const trimmed = input.trim();
+    if ((!trimmed && pendingImages.length === 0) || sending || isBusy) return;
+    setInput("");
+    const imgs = pendingImages;
+    setPendingImages([]);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "38px";
+    }
+    onSend(trimmed || "（看图）请理解这张图片的内容并回应", imgs);
+  }, [input, pendingImages, sending, isBusy, onSend]);
+
+  return (
+    <div className="relative z-10 p-3 bg-[#F7F7F5] border-t border-[#EAE8E2] space-y-2 shrink-0">
+      {quickChips.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          {quickChips.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              disabled={sending || isBusy}
+              onClick={() => {
+                if (chip.action) {
+                  onActionTrigger(chip.action);
+                } else if (chip.prompt) {
+                  setInput(chip.prompt);
+                  requestAnimationFrame(() => {
+                    syncHeight();
+                    textareaRef.current?.focus();
+                  });
+                }
+              }}
+              className="liquid-btn-ghost shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold disabled:opacity-45"
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {pendingImages.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap px-1">
+          {pendingImages.map((url, i) => (
+            <div key={i} className="relative group w-11 h-11 rounded-lg overflow-hidden border border-[#E5E3DD] shadow-xs">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={url} alt={`附图${i + 1}`} className="w-full h-full object-cover" />
+              <button
+                type="button"
+                onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}
+                className="absolute inset-0 bg-black/45 text-white text-xs opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                title="移除"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+          <span className="text-[10px] text-slate-400">{pendingImages.length} 张图片待发送</span>
+        </div>
+      )}
+
+      <div className="bg-white rounded-[20px] border border-[#E5E3DD] focus-within:border-[#E6B873] focus-within:ring-2 focus-within:ring-[#F5D7A4]/45 transition-colors p-2 flex items-end gap-2 shadow-xs">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+            if (files.length > 0) addImageFiles(files);
+            e.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          disabled={sending || isBusy}
+          onClick={() => fileInputRef.current?.click()}
+          title="添加图片（也可直接粘贴截图）"
+          className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-[#D97706] hover:bg-amber-50 transition-colors disabled:opacity-40"
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <path d="M21 15l-5-5L5 21" />
+          </svg>
+        </button>
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={input}
+          onPaste={(e) => {
+            const items = Array.from(e.clipboardData?.items || []);
+            const imageItems = items.filter((it) => it.type.startsWith("image/"));
+            if (imageItems.length > 0) {
+              e.preventDefault();
+              const files = imageItems.map((it) => it.getAsFile()).filter((f): f is File => Boolean(f));
+              if (files.length > 0) addImageFiles(files);
+            }
+          }}
+          onChange={(e) => {
+            setInput(e.target.value);
+            syncHeight();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submitCurrent();
+            }
+          }}
+          placeholder={STEP_PLACEHOLDER_MAP[currentStep] || "直接输入要求或问题..."}
+          className="flex-1 bg-transparent text-[13px] text-[#151514] placeholder:text-[#A1A09A] resize-none focus:outline-none leading-5 px-2 py-1 max-h-32"
+        />
+        <button
+          type="button"
+          onClick={submitCurrent}
+          disabled={!input.trim() || sending || isBusy}
+          className="liquid-btn-sky w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-25 disabled:cursor-not-allowed shrink-0"
+          title="发送 (Enter，Shift+Enter 换行)"
+        >
+          {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}
+        </button>
+      </div>
+    </div>
+  );
+});
+
+export const StudioChatSidebar = memo(function StudioChatSidebar({
+  collapsed,
+  width,
+  onToggleCollapse,
+  onResizeWidth,
+  onActionTrigger,
+  onNotify,
+  isBusy = false,
+  statusBannerText,
+}: StudioChatSidebarProps) {
+  // 细粒度 selector：仅订阅对话区实际关心的字段，右侧表单/预算打字绝不触发对话区重绘
+  const projectId = useProjectStore((s) => s.getCurrentProject().id);
+  const currentStep = useProjectStore((s) => s.getCurrentProject().currentStep);
+  const messages = useProjectStore((s) => s.getCurrentProject().messages);
+  const userDirectives = useProjectStore((s) => s.getCurrentProject().userDirectives);
+
+  const appendMessage = useProjectStore((s) => s.appendMessage);
+  const updateMessage = useProjectStore((s) => s.updateMessage);
+  const updateForm = useProjectStore((s) => s.updateForm);
+  const updatePlan = useProjectStore((s) => s.updatePlan);
+  const updateExportPreferences = useProjectStore((s) => s.updateExportPreferences);
+  const appendUserDirective = useProjectStore((s) => s.appendUserDirective);
+  const appendToolLogs = useProjectStore((s) => s.appendToolLogs);
+  const applyPriceQuotes = useProjectStore((s) => s.applyPriceQuotes);
+  const applyQuantityAdjustments = useProjectStore((s) => s.applyQuantityAdjustments);
+  const applySupplierDirectives = useProjectStore((s) => s.applySupplierDirectives);
+  const setCurrentStep = useProjectStore((s) => s.setCurrentStep);
+
+  const [sending, setSending] = useState(false);
+  const [showDirectives, setShowDirectives] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+
+  const asideRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
+  const dragStartRef = useRef<{ startX: number; startWidth: number; latestWidth: number } | null>(null);
+  const lastMsgContentLen = messages[messages.length - 1]?.content?.length || 0;
+
+  const scrollToBottom = useCallback((smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    if (smooth) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  const handleChatScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 72;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollToBottom((prev) => (prev === !nearBottom ? prev : !nearBottom));
+  }, []);
+
+  // 切换项目时直接贴底
+  useEffect(() => {
+    if (collapsed) return;
+    const id = requestAnimationFrame(() => scrollToBottom(false));
+    return () => cancelAnimationFrame(id);
+  }, [projectId, collapsed, scrollToBottom]);
+
+  // 仅当用户本来就停在底部附近时才跟随流式输出自动贴底，绝不抢夺用户向上回看历史的滚动条
+  useEffect(() => {
+    if (collapsed || !isNearBottomRef.current) return;
+    const id = requestAnimationFrame(() => {
+      if (scrollRef.current && isNearBottomRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [messages.length, lastMsgContentLen, sending, collapsed]);
+
+  // 零 React 重渲染拖拽缩放：拖拽过程中通过 rAF 直接写 DOM width，松手后一次性提交 state，彻底消除卡顿不跟手
+  useEffect(() => {
+    if (!dragging) return;
+    let rafId = 0;
+
+    const onMove = (e: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start) return;
+      const nextW = Math.round(Math.max(300, Math.min(540, start.startWidth + (e.clientX - start.startX))));
+      start.latestWidth = nextW;
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          if (asideRef.current && dragStartRef.current) {
+            asideRef.current.style.width = `${dragStartRef.current.latestWidth}px`;
+          }
+        });
+      }
+    };
+
+    const onUp = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      const finalWidth = dragStartRef.current?.latestWidth;
+      dragStartRef.current = null;
+      setDragging(false);
+      if (typeof finalWidth === "number") {
+        onResizeWidth(finalWidth);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [dragging, onResizeWidth]);
+
+  const sendMessage = useCallback(
+    async (rawText: string, images: string[] = []) => {
+      const content = rawText.trim();
+      if ((!content && images.length === 0) || sending || isBusy) return;
+
+      const storeState = useProjectStore.getState();
+      const activeStep = storeState.getCurrentProject().currentStep;
+
+      // 主动发送新消息时重新吸附到底部
+      isNearBottomRef.current = true;
+      setShowScrollToBottom(false);
+
+      const userMsgId = generateId("msg_u");
+      appendMessage({
+        id: userMsgId,
+        role: "user",
+        content,
+        createdAt: new Date().toISOString(),
+        step: activeStep,
+      });
+
+      const assistantMsgId = generateId("msg_a");
+      appendMessage({
+        id: assistantMsgId,
+        role: "assistant",
+        content: "",
+        createdAt: new Date().toISOString(),
+        step: activeStep,
+      });
+
+      setSending(true);
+      try {
+        const latestState = useProjectStore.getState();
+        const latestProj = latestState.getCurrentProject();
+        // 项目锚定：LLM 往返耗时较长，响应落地时必须写回发出时的项目，防止中途切换项目造成串写
+        const sentProjectId = latestProj.id;
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: content,
+            project: latestProj,
+            settings: latestState.settings,
+            longTermMemories: latestState.longTermMemories,
+            images,
+          }),
+        });
+
+        if (!res.ok || !res.body) {
+          throw new Error(`服务响应异常 (${res.status})`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let accumulatedText = "";
+        let pendingButtons: ChatActionButton[] = [];
+        let didUpdateForm = false;
+        let didUpdateBudget = false;
+        let didUpdatePlan = false;
+        let didUpdatePptStructure = false;
+        let didUpdateSuppliers = false;
+        let didUpdateExportPrefs = false;
+        let writesDropped = false;
+        let didResetPptStructure = false;
+        let lastFlushAt = 0;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            try {
+              const evt = JSON.parse(line);
+              if (evt.type === "meta") {
+                // 锚定校验：发出后若用户切换了项目，一切写入丢弃，避免跨项目污染
+                const projectDrifted = useProjectStore.getState().currentProjectId !== sentProjectId;
+                if (projectDrifted) {
+                  writesDropped = true;
+                }
+                const canWrite = !projectDrifted;
+                if (evt.action === "start_project") {
+                  setCurrentStep(1);
+                }
+                if (evt.action === "refresh_workbuddy_artifacts") {
+                  onActionTrigger("refresh_workbuddy_artifacts", {
+                    slideIndex: evt.targetSlideIndex ?? undefined,
+                    fileName: evt.targetFileName ?? undefined,
+                    pptxKind: evt.targetPptxKind ?? undefined,
+                  });
+                }
+                if (canWrite && evt.extractedFields && Object.keys(evt.extractedFields).length > 0) {
+                  updateForm(evt.extractedFields);
+                  didUpdateForm = true;
+                }
+                if (canWrite && Array.isArray(evt.priceQuotes) && evt.priceQuotes.length > 0) {
+                  applyPriceQuotes(evt.priceQuotes);
+                  didUpdateBudget = true;
+                }
+                if (canWrite && Array.isArray(evt.quantityAdjustments) && evt.quantityAdjustments.length > 0) {
+                  applyQuantityAdjustments(evt.quantityAdjustments);
+                  didUpdateBudget = true;
+                }
+                if (canWrite && Array.isArray(evt.supplierDirectives) && evt.supplierDirectives.length > 0) {
+                  const supRes = applySupplierDirectives(evt.supplierDirectives);
+                  if (supRes.applied.length > 0) didUpdateSuppliers = true;
+                }
+                if (canWrite && Array.isArray(evt.supplierSelections) && evt.supplierSelections.length > 0) {
+                  const st = useProjectStore.getState();
+                  const cur = st.getCurrentProject().resources?.selections || [];
+                  for (const sup of evt.supplierSelections) {
+                    if (sup && sup.id && !cur.some((s) => s.primary.id === sup.id)) {
+                      st.toggleSupplierSelection(sup);
+                      didUpdateSuppliers = true;
+                    }
+                  }
+                }
+                if (canWrite && evt.exportPrefsPatch && Object.keys(evt.exportPrefsPatch).length > 0) {
+                  updateExportPreferences(evt.exportPrefsPatch);
+                  didUpdateExportPrefs = true;
+                }
+                if (canWrite && evt.ragReferenceIds) {
+                  const cur = useProjectStore.getState().getCurrentProject().exportPreferences;
+                  const mergeIds = (base: string[] | undefined, add: string[]) =>
+                    Array.from(new Set([...(base || []), ...add]));
+                  const patch: Record<string, unknown> = {};
+                  if (evt.ragReferenceIds.proposal?.length) {
+                    patch.proposalReferenceIds = mergeIds(cur?.proposalReferenceIds, evt.ragReferenceIds.proposal);
+                  }
+                  if (evt.ragReferenceIds.handbook?.length) {
+                    patch.handbookReferenceIds = mergeIds(cur?.handbookReferenceIds, evt.ragReferenceIds.handbook);
+                  }
+                  if (Object.keys(patch).length > 0) {
+                    updateExportPreferences(patch);
+                    didUpdateExportPrefs = true;
+                  }
+                }
+                if (evt.updatedPlan) {
+                  if (canWrite) {
+                    updatePlan(evt.updatedPlan, true);
+                    didUpdatePlan = true;
+                  }
+                }
+                if (evt.updatedExportPreferences) {
+                  updateExportPreferences(evt.updatedExportPreferences);
+                  didUpdatePptStructure = true;
+                  didResetPptStructure = !evt.updatedExportPreferences.proposalStructureOverride;
+                }
+                if (evt.addedDirective && typeof evt.addedDirective === "string") {
+                  appendUserDirective(evt.addedDirective);
+                }
+                if (evt.toolLogs?.length) {
+                  appendToolLogs(evt.toolLogs);
+                }
+                if (evt.actionButtons?.length) {
+                  pendingButtons = evt.actionButtons;
+                }
+              } else if (evt.type === "delta") {
+                accumulatedText += evt.content || "";
+                // 节流流式更新（每 ~55ms 刷一次 React），兼顾打字机观感与 60fps 流畅度
+                const now = performance.now();
+                if (now - lastFlushAt >= 55) {
+                  lastFlushAt = now;
+                  updateMessage(assistantMsgId, { content: accumulatedText });
+                }
+              } else if (evt.type === "done") {
+                updateMessage(assistantMsgId, {
+                  content: accumulatedText,
+                  ...(pendingButtons.length > 0 ? { actionButtons: pendingButtons } : {}),
+                });
+              }
+            } catch {
+              // ignore chunk parse error
+            }
+          }
+        }
+
+        if (accumulatedText) {
+          updateMessage(assistantMsgId, {
+            content: accumulatedText,
+            ...(pendingButtons.length > 0 ? { actionButtons: pendingButtons } : {}),
+          });
+        }
+
+        if (writesDropped) {
+          onNotify?.("⚠️ 等待回复期间项目已切换，本次指令未写入任何项目，请重新发送");
+        } else if (didUpdatePptStructure) {
+          onNotify?.(
+            didResetPptStructure
+              ? "已恢复研学方案 PPT 默认四段式结构"
+              : "✨ 已按对话指令更新研学方案 PPT 结构"
+          );
+        } else if (didUpdateForm && didUpdateBudget) {
+          onNotify?.("✅ 已同步填入表单并写入报价");
+        } else if (didUpdateBudget) {
+          onNotify?.("✅ 已将指令写入预算报价表");
+        } else if (didUpdateSuppliers) {
+          onNotify?.("✅ 已按指令更换供应商");
+        } else if (didUpdateExportPrefs) {
+          onNotify?.("✅ 已同步更新生成参数");
+        } else if (didUpdateForm) {
+          onNotify?.("✅ 已自动同步填入右侧表单");
+        } else if (didUpdatePlan) {
+          onNotify?.("✅ 已严格按您的要求更新右侧「行程框架」");
+        }
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : "网络请求异常";
+        updateMessage(assistantMsgId, {
+          content: `⚠️ 对话请求遇到问题：${errMsg}`,
+        });
+        onNotify?.(`对话请求失败：${errMsg}`);
+      } finally {
+        setSending(false);
+      }
+    },
+    [
+      sending,
+      isBusy,
+      appendMessage,
+      updateMessage,
+      updateForm,
+      updatePlan,
+      updateExportPreferences,
+      appendUserDirective,
+      appendToolLogs,
+      applyPriceQuotes,
+      applyQuantityAdjustments,
+      applySupplierDirectives,
+      setCurrentStep,
+      onActionTrigger,
+      onNotify,
+    ]
+  );
+
+  const directives = userDirectives || [];
+
+  if (collapsed) {
+    return (
+      <aside className="no-print bg-[#F7F7F5] border border-[#E8E6E1] w-[52px] shrink-0 rounded-[26px] flex flex-col items-center py-3 gap-3 z-20">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="relative z-10 hover:scale-105 transition-transform"
+          title="展开左侧 AI 研学总策划对话栏"
+        >
+          <LiquidIcon name="copilot" size={34} />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="relative z-10 liquid-btn-ghost w-8 h-8 rounded-full flex items-center justify-center"
+          title="展开对话栏"
+        >
+          <PanelLeftOpen className="w-4 h-4 text-[#52524E]" />
+        </button>
+        <div className="relative z-10 w-6 h-px bg-[#E5E3DD]" />
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="relative z-10 flex flex-col items-center gap-1.5 text-[#52524E] hover:text-[#151514] transition-colors py-1.5"
+          title="展开对话窗口"
+        >
+          <MessageSquareText className="w-4 h-4" />
+          <span
+            className="text-[11px] font-bold tracking-widest"
+            style={{ writingMode: "vertical-rl" }}
+          >
+            AI 对话助手
+          </span>
+          {messages.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-[#B85A2B] text-white text-[10px] font-bold">
+              {messages.length}
+            </span>
+          )}
+        </button>
+      </aside>
+    );
+  }
+
+  return (
+    <aside
+      ref={asideRef}
+      style={{
+        width: `${dragging && dragStartRef.current ? dragStartRef.current.latestWidth : width}px`,
+      }}
+      className={`no-print bg-[#F7F7F5] border border-[#E8E6E1] relative shrink-0 h-full rounded-[26px] flex flex-col overflow-hidden z-20 ${
+        dragging ? "select-none" : "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      }`}
+    >
+      {/* 1. 暖灰白顶栏 */}
+      <div className="relative z-10 px-4 py-3 border-b border-[#EAE8E2] bg-[#F7F7F5] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <LiquidIcon name="copilot" size={34} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[13.5px] font-extrabold text-[#151514] truncate tracking-tight">
+                AI 研学总策划
+              </span>
+              <span
+                className="w-2 h-2 rounded-full bg-[#10B981] shrink-0"
+                title="AI 研学总策划实时在线"
+              />
+            </div>
+            <p className="text-[10.5px] text-[#8C8A84] font-medium truncate">
+              说改就改 · 与右侧画布实时联动
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {directives.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowDirectives((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FFF9EE] border border-[#F5D7A4] text-[#B45309] text-[10px] font-bold hover:bg-[#FEF1D6] transition-colors"
+              title="查看系统已锁定并严格执行的对话指令"
+            >
+              <Pin className="w-3 h-3" />
+              <span>已锁 {directives.length} 项</span>
+              <ChevronDown
+                className={`w-3 h-3 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  showDirectives ? "rotate-180" : "rotate-0"
+                }`}
+              />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className="liquid-btn-ghost w-7 h-7 rounded-full flex items-center justify-center"
+            title="收起对话栏，全宽浏览右侧画布"
+          >
+            <PanelLeftClose className="w-3.5 h-3.5 text-[#52524E]" />
+          </button>
+        </div>
+      </div>
+
+      {/* 已锁定用户指令抽屉（平滑展开/收起） */}
+      <SmoothCollapse open={showDirectives && directives.length > 0} durationMs={200}>
+        <div className="relative z-10 px-3.5 py-2.5 bg-[#FFF9EE] border-b border-[#F5D7A4]/80 text-[11px] space-y-1 max-h-36 overflow-y-auto scroll-panel shrink-0">
+          <div className="font-bold text-[#92400E] flex items-center gap-1">
+            <Pin className="w-3 h-3 text-[#C97A16]" />
+            已生效的用户对话约束（全流程严格遵守）：
+          </div>
+          {directives.map((d, i) => (
+            <div key={i} className="text-[#78350F] leading-snug pl-3 relative">
+              <span className="absolute left-0 text-[#C97A16] font-bold">{i + 1}.</span>
+              {d}
+            </div>
+          ))}
+        </div>
+      </SmoothCollapse>
+
+      {/* 后台运行态轻提示条 */}
+      {statusBannerText && (
+        <div className="relative z-10 px-3.5 py-2 bg-[#FFF9EE] border-b border-[#F5D7A4]/70 text-[11px] text-[#92400E] font-semibold flex items-center gap-2 shrink-0">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C97A16] shrink-0" />
+          <span className="truncate">{statusBannerText}</span>
+        </div>
+      )}
+
+      {/* 2. 实时消息流（每条气泡独立 memo，向上滚时不强行抢回底部） */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={handleChatScroll}
+          className="relative z-10 flex-1 overflow-y-auto scroll-panel px-3.5 py-3.5 space-y-3.5"
+        >
+          {messages.map((msg) => (
+            <ChatMessageBubble
+              key={msg.id}
+              msg={msg}
+              disabled={sending || isBusy}
+              onActionTrigger={onActionTrigger}
+            />
+          ))}
+        </div>
+
+        {showScrollToBottom && (
+          <button
+            type="button"
+            onClick={() => scrollToBottom(true)}
+            className="animate-toast-in absolute bottom-3 right-3.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 border border-[#E5E3DD] shadow-md text-[11px] font-semibold text-[#52524E] hover:text-[#151514] hover:border-[#E6B873] transition-colors"
+            title="回到最新消息"
+          >
+            <ArrowDown className="w-3 h-3 text-[#C97A16]" />
+            <span>最新消息</span>
+          </button>
+        )}
+      </div>
+
+      {/* 3. 隔离的输入区组件：打字 0 卡顿 */}
+      <ChatComposer
+        currentStep={currentStep}
+        sending={sending}
+        isBusy={isBusy}
+        onSend={sendMessage}
+        onActionTrigger={onActionTrigger}
+      />
+
+      {/* 4. 右缘拖拽句柄（加宽隐形热区，双点复位默认宽度，丝滑跟手） */}
+      <div
+        onPointerDown={(e) => {
+          e.preventDefault();
+          const curW = asideRef.current?.getBoundingClientRect().width || width;
+          dragStartRef.current = { startX: e.clientX, startWidth: curW, latestWidth: curW };
+          setDragging(true);
+        }}
+        onDoubleClick={() => onResizeWidth(376)}
+        className="group absolute top-3 -right-1 w-3 h-[calc(100%-24px)] cursor-col-resize z-30 flex items-center justify-center touch-none"
+        title="左右拖拽调整宽度（双击复位默认宽度）"
+      >
+        <span
+          className={`w-1 h-16 rounded-full transition-colors duration-150 ${
+            dragging
+              ? "bg-[#D97706] h-28"
+              : "bg-transparent group-hover:bg-[#D6D3CD]"
+          }`}
+        />
+      </div>
+    </aside>
+  );
+});
