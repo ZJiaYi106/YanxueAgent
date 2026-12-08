@@ -443,3 +443,52 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+@keyframes progress-count-pop {
+  0% { transform: translateY(7px) scale(0.88); opacity: 0; }
+  55% { transform: translateY(-1px) scale(1.08); opacity: 1; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.progress-count-pop {
+  animation: progress-count-pop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes progress-indeterminate-slide {
+  0% { transform: translateX(-115%); }
+  52% { transform: translateX(105%); }
+  100% { transform: translateX(265%); }
+}
+
+.progress-indeterminate {
+  animation: progress-indeterminate-slide 1.45s cubic-bezier(0.35, 0.1, 0.25, 1) infinite;
+  box-shadow: 0 0 14px rgba(184, 90, 43, 0.28);
+}
+
+.progress-fill-shine {
+  overflow: hidden;
+  box-shadow: 0 0 16px rgba(184, 90, 43, 0.22);
+}
+
+.progress-fill-shine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.34) 42%, rgba(255, 255, 255, 0.58) 50%, rgba(255, 255, 255, 0.34) 58%, transparent 100%);
+  transform: translateX(-100%);
+  animation: progress-shine-sweep 1.65s ease-in-out infinite;
+}
+
+@keyframes progress-shine-sweep {
+  0% { transform: translateX(-100%); }
+  62% { transform: translateX(100%); }
+  100% { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-count-pop,
+  .progress-indeterminate,
+  .progress-fill-shine::after {
+    animation: none;
+  }
+}

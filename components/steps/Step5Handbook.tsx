@@ -29,6 +29,7 @@ import { RagReferencePicker } from "@/components/workbuddy/RagReferencePicker";
 import { WorkBuddyArtifactViewer } from "@/components/workbuddy/WorkBuddyArtifactViewer";
 import { WorkBuddyDispatchBanner } from "@/components/workbuddy/WorkBuddyDispatchBanner";
 import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
+import { WorkBuddyGenerationProgressCard } from "@/components/workbuddy/WorkBuddyGenerationProgressCard";
 
 interface Step5HandbookProps {
   loadingVersion: "student" | "teacher" | "both" | null;
@@ -110,6 +111,10 @@ export function Step5Handbook({
     workBuddyJob &&
       dismissedJobId !== workBuddyJob.id &&
       (workBuddyJob.status !== "completed" || !hasArtifacts)
+  );
+  const generationInProgress = Boolean(
+    dispatchingWorkBuddy ||
+      (workBuddyJob && ["pending", "dispatched", "running"].includes(workBuddyJob.status))
   );
   const layoutSummary = selectedLayout === "landscape_16_9" ? "横版 16:9" : "竖版 A4";
   const formatSummary = selectedFormats.map((f) => f.toUpperCase()).join(" / ");
@@ -234,6 +239,17 @@ export function Step5Handbook({
           onCancelJob={(id) => onCancelWorkBuddyJob?.(id)}
           onDismiss={() => setDismissedJobId(workBuddyJob.id)}
         />
+      )}
+
+      {generationInProgress && (
+        <div className="liquid-glass-card liquid-glass-sheen rounded-[26px] p-8 md:p-10 text-center">
+          <WorkBuddyGenerationProgressCard
+            job={workBuddyJob}
+            dispatching={dispatchingWorkBuddy}
+            documentTitle="《研学手册》"
+            description="CodeBuddy / WorkBuddy 正在逐页生成高清场景配图，并同步编排学生研学手册"
+          />
+        </div>
       )}
 
       {/* WorkBuddy 实时推送的手册产物（Word / PPT / PDF / MD） */}
@@ -436,7 +452,7 @@ export function Step5Handbook({
             </div>
           </div>
         </div>
-      ) : workBuddyArtifacts.length === 0 ? (
+      ) : workBuddyArtifacts.length === 0 && !generationInProgress ? (
         <div className="bg-white rounded-card border border-slate-200 shadow-card p-10 text-center space-y-4">
           <p className="text-sm font-semibold text-slate-700">
             点击下方按钮提交给 WorkBuddy 生成学生《研学手册》，完成后将自动在本页展示

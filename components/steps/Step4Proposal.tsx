@@ -18,6 +18,8 @@ import { RagReferencePicker } from "@/components/workbuddy/RagReferencePicker";
 import { WorkBuddyArtifactViewer } from "@/components/workbuddy/WorkBuddyArtifactViewer";
 import { WorkBuddyDispatchBanner } from "@/components/workbuddy/WorkBuddyDispatchBanner";
 import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
+import { WorkBuddyGenerationProgressCard } from "@/components/workbuddy/WorkBuddyGenerationProgressCard";
+
 
 interface Step4ProposalProps {
   generatingKey: string | null;
@@ -93,6 +95,10 @@ export function Step4Proposal({
     workBuddyJob &&
       dismissedJobId !== workBuddyJob.id &&
       (workBuddyJob.status !== "completed" || !hasArtifacts)
+  );
+  const generationInProgress = Boolean(
+    dispatchingWorkBuddy ||
+      (workBuddyJob && ["pending", "dispatched", "running"].includes(workBuddyJob.status))
   );
   const layoutSummary = selectedLayout === "portrait_a4" ? "竖版 A4" : "横版 16:9";
   const formatSummary = selectedFormats.map((f) => f.toUpperCase()).join(" / ");
@@ -259,6 +265,12 @@ export function Step4Proposal({
           />
         )}
 
+        {generationInProgress && (
+          <div className="liquid-glass-card liquid-glass-sheen rounded-[26px] p-8 md:p-10 text-center">
+            <WorkBuddyGenerationProgressCard job={workBuddyJob} dispatching={dispatchingWorkBuddy} />
+          </div>
+        )}
+
         <WorkBuddyArtifactViewer
           artifacts={workBuddyArtifacts}
           sectionLabel="《研学方案》"
@@ -307,53 +319,59 @@ export function Step4Proposal({
       )}
 
       <div className="liquid-glass-card liquid-glass-sheen rounded-[26px] p-8 md:p-10 text-center space-y-5">
-        <div className="relative z-10 w-12 h-12 rounded-2xl bg-[#FFF9EE] border border-[#F5D7A4] text-[#C97A16] flex items-center justify-center mx-auto">
-          <Presentation className="w-6 h-6" />
-        </div>
-        <div className="relative z-10 space-y-1.5 max-w-lg mx-auto">
-          <h3 className="text-base font-extrabold text-[#151514]">准备生成《研学旅行实施方案》</h3>
-          <p className="text-xs text-[#52524E] leading-relaxed">
-            默认按「真实纪实实拍 + 一页多图拼贴 + 全套统一暖纸白底色」生成高颜值演示方案，生成后可直接在演播厅预览并通过左侧 AI 对话实时修改任意单页
-          </p>
-        </div>
-        <div className="relative z-10 max-w-2xl mx-auto text-left space-y-2.5">
-          <FormatOptionsBar
-            title="选择方案交付格式："
-            selected={selectedFormats}
-            onToggle={toggleFormat}
-            pageLayout={selectedLayout}
-            onChangePageLayout={(mode) => updateExportPreferences({ proposalPageLayout: mode })}
-            pageCount={selectedPageCount}
-            onChangePageCount={(count) => updateExportPreferences({ proposalPageCount: count })}
-          />
-          <RagReferencePicker
-            target="proposal"
-            destination={destination}
-            courseTheme={courseTheme}
-            days={formDays}
-            formats={selectedFormats}
-            ragBaseUrl={ragBaseUrl}
-            selectedIds={selectedRefIds}
-            onChangeSelectedIds={(ids) => updateExportPreferences({ proposalReferenceIds: ids })}
-          />
-          {structureStatusLine}
-        </div>
-        <div className="relative z-10 flex flex-wrap items-center justify-center gap-3 pt-1">
-          {onDispatchWorkBuddy && (
-            <button
-              onClick={onDispatchWorkBuddy}
-              disabled={dispatchingWorkBuddy}
-              className="liquid-btn-sky inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold disabled:opacity-60"
-            >
-              {dispatchingWorkBuddy ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Zap className="w-4 h-4" />
+        {generationInProgress ? (
+          <WorkBuddyGenerationProgressCard job={workBuddyJob} dispatching={dispatchingWorkBuddy} />
+        ) : (
+          <>
+            <div className="relative z-10 w-12 h-12 rounded-2xl bg-[#FFF9EE] border border-[#F5D7A4] text-[#C97A16] flex items-center justify-center mx-auto">
+              <Presentation className="w-6 h-6" />
+            </div>
+            <div className="relative z-10 space-y-1.5 max-w-lg mx-auto">
+              <h3 className="text-base font-extrabold text-[#151514]">准备生成《研学旅行实施方案》</h3>
+              <p className="text-xs text-[#52524E] leading-relaxed">
+                默认按「真实纪实实拍 + 一页多图拼贴 + 全套统一暖纸白底色」生成高颜值演示方案，生成后可直接在演播厅预览并通过左侧 AI 对话实时修改任意单页
+              </p>
+            </div>
+            <div className="relative z-10 max-w-2xl mx-auto text-left space-y-2.5">
+              <FormatOptionsBar
+                title="选择方案交付格式："
+                selected={selectedFormats}
+                onToggle={toggleFormat}
+                pageLayout={selectedLayout}
+                onChangePageLayout={(mode) => updateExportPreferences({ proposalPageLayout: mode })}
+                pageCount={selectedPageCount}
+                onChangePageCount={(count) => updateExportPreferences({ proposalPageCount: count })}
+              />
+              <RagReferencePicker
+                target="proposal"
+                destination={destination}
+                courseTheme={courseTheme}
+                days={formDays}
+                formats={selectedFormats}
+                ragBaseUrl={ragBaseUrl}
+                selectedIds={selectedRefIds}
+                onChangeSelectedIds={(ids) => updateExportPreferences({ proposalReferenceIds: ids })}
+              />
+              {structureStatusLine}
+            </div>
+            <div className="relative z-10 flex flex-wrap items-center justify-center gap-3 pt-1">
+              {onDispatchWorkBuddy && (
+                <button
+                  onClick={onDispatchWorkBuddy}
+                  disabled={dispatchingWorkBuddy}
+                  className="liquid-btn-sky inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold disabled:opacity-60"
+                >
+                  {dispatchingWorkBuddy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Zap className="w-4 h-4" />
+                  )}
+                  提交 WorkBuddy 生成演示方案
+                </button>
               )}
-              提交 WorkBuddy 生成演示方案
-            </button>
-          )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
