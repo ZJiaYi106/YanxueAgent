@@ -44,6 +44,7 @@ import {
   isProposalPptMode,
   resolveLockedPptPalette,
 } from "./proposalPptStructure";
+import { getPageLayoutSpec, pageLayoutLabel } from "@/lib/export/pageLayout";
 
 const execFileAsync = promisify(execFile);
 
@@ -115,9 +116,7 @@ function formatDeliverableList(formats: string[]): string {
 }
 
 function describePageLayout(mode: PageLayoutMode): string {
-  return mode === "landscape_16_9"
-    ? "横版 16:9（PPT 汇报宽屏比例 · 297×167mm / 13.33×7.5in）"
-    : "竖版 A4（印刷装订比例 · 210×297mm / 8.27×11.69in）";
+  return getPageLayoutSpec(mode).description;
 }
 
 function targetMatchesArtifact(
@@ -373,7 +372,8 @@ function buildVisualRemodelSectionLines(params: {
     isHandbookTarget = false,
   } = params;
   const palette = resolveLockedPptPalette(theme);
-  const isLandscape = layoutMode === "landscape_16_9";
+  const layoutSpec = getPageLayoutSpec(layoutMode);
+  const isLandscape = layoutSpec.isLandscape;
   const handbookPureVectorMode = isHandbookTarget && visualAssets.length === 0;
   const handbookPrintHybridMode = isHandbookTarget && visualAssets.length > 0;
   const lines: string[] = [
@@ -537,13 +537,18 @@ function buildVisualRemodelSectionLines(params: {
       ? `  - 封面与封底的 \`<section class="slide cover">\` / \`<section class="slide back">\` 必须设 \`padding: 0; position: relative; overflow: hidden;\`；背景优先用 CSS 渐变、inline SVG 或 PPT 原生形状绘制（可全出血）；如确需照片，只允许作为局部点缀图且必须等比裁剪，绝不可拉伸变形或覆盖文字区域。`
       : `  - 封面与封底的 \`<section class="slide cover">\` / \`<section class="slide back">\` 必须设 \`padding: 0; position: relative; overflow: hidden;\`，**背景大图 \`<img class="fullbleed-bg">\` 与深色渐变遮罩 \`<div class="fullbleed-scrim">\` 必须是 \`<section>\` 的直接子元素**，且设 \`position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0;\`；`,
     `  - 首尾页的前景排版放进 \`<div class="slide-body" style="position:relative; z-index:2; height:100%; display:flex; flex-direction:column; justify-content:space-between; padding:${
-      isLandscape ? "12mm 14mm 8mm" : "16mm 14mm 10mm"
+      isLandscape ? "12mm 14mm 8mm" : layoutMode === "portrait_a5" ? "10mm 9mm 7mm" : "16mm 14mm 10mm"
     }; box-sizing:border-box;">\`。`,
     `- **普通内容页三段式流内 CSS Grid（严禁 \`position: absolute\` 页脚压正文！）**：每张内容页 \`<section class="slide">\` 背景统一 \`background: ${palette.interiorBg};\`，使用三行流内 CSS Grid：\`width: ${
-      isLandscape ? "297mm" : "210mm"
-    }; height: ${isLandscape ? "167mm" : "297mm"}; display: grid; grid-template-rows: auto minmax(0, 1fr) 9mm; padding: ${
-      isLandscape ? "9mm 12mm 5mm" : "11mm 12mm 7mm"
-    }; gap: 3.5mm; box-sizing: border-box; overflow: hidden; page-break-after: always;\`。`,
+      isLandscape ? "297mm" : `${layoutSpec.widthMm}mm`
+    }; height: ${isLandscape ? "167mm" : `${layoutSpec.heightMm}mm`}; display: grid; grid-template-rows: auto minmax(0, 1fr) ${
+      layoutMode === "portrait_a5" ? "7mm" : "9mm"
+    }; padding: ${
+      isLandscape ? "9mm 12mm 5mm" : layoutMode === "portrait_a5" ? "8mm 8mm 5mm" : "11mm 12mm 7mm"
+    }; gap: ${layoutMode === "portrait_a5" ? "2.5mm" : "3.5mm"}; box-sizing: border-box; overflow: hidden; page-break-after: always;\`。`,
+    layoutMode === "portrait_a5"
+      ? `- **A5 便携手册信息密度铁律**：A5 页面只有 148×210mm，绝不能把 A4 内容硬缩塞进页面；每页只保留 1 个核心任务或 1 组关键信息，正文建议 8.5~10pt、标题 18~24pt，表格列数不超过 4 列，图片以 1 张主图或 2 张小图为主，行距与留白必须服务于随身翻阅。`
+      : "",
     pageCount > 0
       ? `- **严格总页数硬约束**：用户明确规定本次总页数为 **恰好 ${pageCount} 页**（请严格输出 \`${pageCount}\` 页，页码 \`1 / ${pageCount}\` 至 \`${pageCount} / ${pageCount}\`，不可增减页数！）。`
       : `- **推荐总页数节奏**：请精准对齐上方规划的 **${slideCount || 8} 页**（${
@@ -784,29 +789,33 @@ function buildSelfContainedCloudPrompt(params: {
   if (isLocalCli && inboxDir) {
     const fileHints: string[] = [];
     const pushFormatHints = (basePrefix: string, layoutMode: PageLayoutMode) => {
-      const isLandscape = layoutMode === "landscape_16_9";
+      const layoutSpec = getPageLayoutSpec(layoutMode);
+      const isLandscape = layoutSpec.isLandscape;
+      const docxLayoutRule = isLandscape
+        ? "横版（PageOrientation.LANDSCAPE）"
+        : layoutMode === "portrait_a5"
+        ? "竖版 A5（PageOrientation.PORTRAIT，并显式设置 width: 8391 / height: 11906 twips，约 148×210mm）"
+        : "竖版 A4（PageOrientation.PORTRAIT，210×297mm）";
+      const pptxLayoutRule = isLandscape
+        ? '横版 16:9（`pptx.layout = "LAYOUT_WIDE"`，13.33×7.5 in）'
+        : `${layoutSpec.shortLabel}（\`pptx.defineLayout({ name: "${layoutSpec.pptxLayoutName}", width: ${layoutSpec.widthIn}, height: ${layoutSpec.heightIn} }); pptx.layout = "${layoutSpec.pptxLayoutName}";\`，${layoutSpec.widthMm}×${layoutSpec.heightMm}mm）`;
       if (formats.includes("docx")) {
         fileHints.push(
-          `Word 文档 \`${path.join(inboxDir, `${basePrefix}.docx`)}\`（直接用工作区已安装的 \`docx\` npm 包通过 /tmp 临时 Node 脚本生成，页面设为${
-            isLandscape ? "横版（PageOrientation.LANDSCAPE）" : "竖版 A4（PageOrientation.PORTRAIT）"
-          }，并嵌入全部专属配图）`
+          `Word 文档 \`${path.join(inboxDir, `${basePrefix}.docx`)}\`（直接用工作区已安装的 \`docx\` npm 包通过 /tmp 临时 Node 脚本生成，页面设为${docxLayoutRule}，并嵌入全部专属配图）`
         );
       }
       if (formats.includes("pptx")) {
         fileHints.push(
-          `PPT 演示稿 \`${path.join(inboxDir, `${basePrefix}.pptx`)}\`（直接用工作区已安装的 \`pptxgenjs\` npm 包通过 /tmp 临时 Node 脚本生成，画幅设为${
-            isLandscape
-              ? '横版 16:9（`pptx.layout = "LAYOUT_WIDE"`，13.33×7.5 in）'
-              : '竖版 A4（`pptx.defineLayout({ name: "A4_PORTRAIT", width: 8.27, height: 11.69 }); pptx.layout = "A4_PORTRAIT";`）'
-          }，逐页嵌入下方全部专属配图，禁止任何纯字素页）`
+          `PPT 演示稿 \`${path.join(inboxDir, `${basePrefix}.pptx`)}\`（直接用工作区已安装的 \`pptxgenjs\` npm 包通过 /tmp 临时 Node 脚本生成，画幅设为${pptxLayoutRule}，逐页嵌入下方全部专属配图，禁止任何纯字素页）`
         );
       }
       if (formats.includes("pdf")) {
         const tmpHtmlPath = `/tmp/wb_pdf_${crypto.randomBytes(4).toString("hex")}.html`;
         const targetPdfPath = path.join(inboxDir, `${basePrefix}.pdf`);
+        const pdfFooterH = layoutMode === "portrait_a5" ? "7mm" : isLandscape ? "9mm" : "10mm";
         const pdfLayoutRule = isLandscape
           ? `**横版 16:9 PPT 汇报级 PDF**：每页使用 \`<section class="slide">\` 三行流内 CSS Grid（\`width: 297mm; height: 167mm; display: grid; grid-template-rows: auto minmax(0,1fr) 9mm;\`），严禁 \`position: absolute\` 页脚压字，逐页 1 对 1 嵌入下方全部 ${visualAssets.length} 张专属 \`${imageModel}\` 配图`
-          : `**竖版 A4 印刷装订级 PDF**：每页使用 \`<section class="page">\`（\`width: 210mm; height: 297mm; display: grid; grid-template-rows: auto minmax(0,1fr) 10mm;\`），逐页 1 对 1 嵌入下方全部 ${visualAssets.length} 张专属 \`${imageModel}\` 配图`;
+          : `**${layoutSpec.shortLabel} 印刷装订级 PDF**：每页使用 \`<section class="page">\`（\`width: ${layoutSpec.widthMm}mm; height: ${layoutSpec.heightMm}mm; display: grid; grid-template-rows: auto minmax(0,1fr) ${pdfFooterH};\`），逐页 1 对 1 嵌入下方全部 ${visualAssets.length} 张专属 \`${imageModel}\` 配图${layoutMode === "portrait_a5" ? "；A5 页面较小，必须减少单页信息量、使用更紧凑字体层级并严禁把 A4 排版直接硬缩" : ""}`;
         fileHints.push(
           `PDF 文档 \`${targetPdfPath}\`（**防挤字防压脚最快最美路线**：直接写一份高颜值自包含 HTML+CSS 文件到 \`${tmpHtmlPath}\`，采用${pdfLayoutRule}，字体用 \`PingFang SC\`/\`Songti SC\`，然后执行单条内置渲染器命令 \`node scripts/render-pdf-autofit.mjs "${tmpHtmlPath}" "${targetPdfPath}" "${layoutMode}"\` 自动防溢出防压脚导出并删除临时 HTML；**切勿手写 reportlab 脚本或探测 weasyprint**）`
         );
@@ -1553,7 +1562,7 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
     const cliCmd = (settings.workBuddyCliCommand || "codebuddy").trim();
     const detected = await detectWorkBuddyCli(cliCmd);
 
-    const layoutTag = activeLayoutMode === "landscape_16_9" ? "横版 16:9（PPT）" : "竖版 A4";
+    const layoutTag = pageLayoutLabel(activeLayoutMode);
     const pageCountTag = activePageCount > 0 ? ` · 规定页数：${activePageCount} 页` : " · 页数：自动（每天独立成页）";
     const startTs = new Date().toLocaleTimeString("zh-CN");
     const handbookOnlyTarget =

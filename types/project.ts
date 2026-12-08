@@ -379,7 +379,7 @@ export interface ReflectionLog {
 
 export type ExportDocFormat = "docx" | "pptx" | "pdf" | "md";
 
-export type PageLayoutMode = "landscape_16_9" | "portrait_a4";
+export type PageLayoutMode = "landscape_16_9" | "portrait_a4" | "portrait_a5";
 
 export interface ExportPreferences {
   proposalFormats: ExportDocFormat[];

@@ -26,6 +26,7 @@ import {
 } from "@/lib/workbuddy/artifactExportBridge";
 import PptxGenJS from "pptxgenjs";
 import { buildVectorPrintHandbookPptx } from "./vectorPrint";
+import { getPageLayoutSpec } from "./pageLayout";
 import {
   AppSettings,
   BudgetSheet,
@@ -246,6 +247,7 @@ export async function buildStudyDocumentDocx(params: {
   pageLayout?: PageLayoutMode;
 }): Promise<Buffer> {
   const { doc, project, settings, subtitle, pageLayout = "portrait_a4" } = params;
+  const layoutSpec = getPageLayoutSpec(pageLayout);
   const f = project.form;
 
   // 封面页段落
@@ -368,8 +370,10 @@ export async function buildStudyDocumentDocx(params: {
         properties: {
           page: {
             size: {
-              orientation:
-                pageLayout === "landscape_16_9" ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+              orientation: layoutSpec.isLandscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+              ...(layoutSpec.docxWidthTwips && layoutSpec.docxHeightTwips
+                ? { width: layoutSpec.docxWidthTwips, height: layoutSpec.docxHeightTwips }
+                : {}),
             },
           },
         },
@@ -559,11 +563,12 @@ export async function buildStudyDocumentPptx(params: {
   pageLayout?: PageLayoutMode;
 }): Promise<Buffer> {
   const { doc, project, settings, subtitle, pageLayout = "landscape_16_9" } = params;
+  const layoutSpec = getPageLayoutSpec(pageLayout);
   const f = project.form;
   const pptx = new PptxGenJS();
-  if (pageLayout === "portrait_a4") {
-    pptx.defineLayout({ name: "A4_PORTRAIT", width: 8.27, height: 11.69 });
-    pptx.layout = "A4_PORTRAIT";
+  if (layoutSpec.isPortrait) {
+    pptx.defineLayout({ name: layoutSpec.pptxLayoutName, width: layoutSpec.widthIn, height: layoutSpec.heightIn });
+    pptx.layout = layoutSpec.pptxLayoutName;
   } else {
     pptx.layout = "LAYOUT_WIDE"; // 13.33 x 7.5 inches
   }

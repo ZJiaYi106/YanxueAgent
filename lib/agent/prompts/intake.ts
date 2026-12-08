@@ -31,7 +31,7 @@ export const INTAKE_PROMPT = `你的任务：识别用户意图并从对话中�
     "priceQuotes": [{"category": string, "unitPrice": number}]|null,
     "quantityAdjustments": [{"category": string, "quantity": number, "unit": string|null}]|null,
     "supplierDirectives": [{"category": string, "supplierName": string}]|null,
-    "exportPrefs": {"proposalFormats": string[]|null, "handbookFormats": string[]|null, "proposalPageLayout": "landscape|portrait"|null, "handbookPageLayout": "landscape|portrait"|null}|null,
+    "exportPrefs": {"proposalFormats": string[]|null, "handbookFormats": string[]|null, "proposalPageLayout": "landscape|portrait|a5"|null, "handbookPageLayout": "landscape|portrait|a5"|null}|null,
     "ragReferenceNames": string[]|null,
     "customTheme": string|null,
     "contactPerson": string|null,
@@ -71,7 +71,7 @@ export const INTAKE_PROMPT = `你的任务：识别用户意图并从对话中�
   - 【指代表述必须原样保留】用户没有点名具体公司、而是用描述指代时——如“唯一一家保险公司”“库里那家大巴”“就一家保险公司的那个”——supplierName **原样保留用户的指代说法**（如“唯一一家保险公司”），绝不许改写或泛化成“合作保险供应商”这类编造名称！服务端会按类别唯一候选解析。
 - 【导出格式偏好】用户指定交付格式或排版时填 exportPrefs：
   - “方案只要PPT不要Word”→ {"proposalFormats":["pptx"]}
-  - “手册要竖版/纵向”→ {"handbookPageLayout":"portrait"}；“横版”→ "landscape"
+  - “手册要竖版/纵向”→ {"handbookPageLayout":"portrait"}；“横版”→ "landscape"；“手册要A5/口袋版/便携版”→ {"handbookPageLayout":"a5"}
   - “手册也要word版”→ {"handbookFormats":["docx", ...原有格式不变的不重复列]}；只列用户明确要求的格式集合。
 - 【参考样板】用户说“参考上次XX学校的方案/手册”“就照XX那个做”时，把样板名称关键词填入 ragReferenceNames（如 ["光明小学"]）。
 - 【年级规范值】grades 数组必须使用规范值：${GRADE_OPTIONS.join("/")}。用户说“一二三四五年级”→ ["小学一年级","小学二年级","小学三年级","小学四年级","小学五年级"]；“七到九年级”→ ["初一","初二","初三"]。用户没说“小学/初中/高中”时，一至六年级默认小学，七至九年级默认初中。

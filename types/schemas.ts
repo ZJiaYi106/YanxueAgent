@@ -104,8 +104,8 @@ export const IntakeExtractionSchema = z.object({
       .object({
         proposalFormats: z.array(z.enum(["docx", "pptx", "md"])).nullable().optional(),
         handbookFormats: z.array(z.enum(["docx", "pptx", "md"])).nullable().optional(),
-        proposalPageLayout: z.enum(["landscape", "portrait"]).nullable().optional(),
-        handbookPageLayout: z.enum(["landscape", "portrait"]).nullable().optional(),
+        proposalPageLayout: z.enum(["landscape", "portrait", "a5"]).nullable().optional(),
+        handbookPageLayout: z.enum(["landscape", "portrait", "a5"]).nullable().optional(),
       })
       .nullable()
       .optional(),

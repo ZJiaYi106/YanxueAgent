@@ -1,5 +1,6 @@
 import PptxGenJS from "pptxgenjs";
 import { AppSettings, PageLayoutMode, Project, StudyDocument } from "@/types/project";
+import { getPageLayoutSpec } from "./pageLayout";
 
 type Palette = {
   bg: string;
@@ -646,7 +647,9 @@ export async function buildVectorPrintHandbookPptx(params: {
   pageLayout?: PageLayoutMode;
 }): Promise<Buffer> {
   const { doc, project, settings, subtitle, pageLayout = "portrait_a4" } = params;
-  const portrait = pageLayout === "portrait_a4";
+  const layoutSpec = getPageLayoutSpec(pageLayout);
+  const portrait = layoutSpec.isPortrait;
+  // 内部始终使用成熟的 A4/16:9 逻辑坐标系排版；A5 仅在最终写入 PPT 对象时整体等比缩放。
   const pageW = portrait ? 8.27 : 13.33;
   const pageH = portrait ? 11.69 : 7.5;
   const marginX = portrait ? 0.56 : 0.62;
@@ -661,8 +664,9 @@ export async function buildVectorPrintHandbookPptx(params: {
   const pptx = new PptxGenJS();
 
   if (portrait) {
-    pptx.defineLayout({ name: "A4_PORTRAIT_VECTOR", width: pageW, height: pageH });
-    pptx.layout = "A4_PORTRAIT_VECTOR";
+    const layoutName = `${layoutSpec.pptxLayoutName}_VECTOR`;
+    pptx.defineLayout({ name: layoutName, width: layoutSpec.widthIn, height: layoutSpec.heightIn });
+    pptx.layout = layoutName;
   } else {
     pptx.layout = "LAYOUT_WIDE";
   }
@@ -671,7 +675,58 @@ export async function buildVectorPrintHandbookPptx(params: {
   pptx.subject = "印刷矢量版研学手册";
   pptx.title = `${doc.title}（印刷矢量版）`;
 
-  const cover = pptx.addSlide();
+  // A4 与 A5 同为 1:√2 纸张比例。矢量母版原本按 A4 坐标系精细排版；
+  // 对 A5 输出时统一缩放几何、字号、线宽与表格边距，避免小画幅下元素越界。
+  const a4PortraitWidthIn = 8.27;
+  const vectorScale = layoutSpec.mode === "portrait_a5" ? layoutSpec.widthIn / a4PortraitWidthIn : 1;
+  const scaledNumericKeys = new Set([
+    "x",
+    "y",
+    "w",
+    "h",
+    "width",
+    "height",
+    "fontSize",
+    "margin",
+    "rectRadius",
+    "pt",
+    "colW",
+    "rowH",
+  ]);
+  const scalePrintValue = (value: unknown, key = ""): unknown => {
+    if (typeof value === "number" && scaledNumericKeys.has(key)) {
+      return Number((value * vectorScale).toFixed(3));
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => scalePrintValue(item, key));
+    }
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([childKey, childValue]) => [
+          childKey,
+          scalePrintValue(childValue, childKey),
+        ])
+      );
+    }
+    return value;
+  };
+  const wrapScaledMethod = <T extends (...args: unknown[]) => unknown>(fn: T) =>
+    ((...args: unknown[]) => fn(...args.map((arg) => scalePrintValue(arg)))) as T;
+  const addVectorSlide = (): PptxGenJS.Slide => {
+    const slide = pptx.addSlide();
+    if (vectorScale === 1) return slide;
+    const mutable = slide as unknown as {
+      addText: (...args: unknown[]) => unknown;
+      addShape: (...args: unknown[]) => unknown;
+      addTable: (...args: unknown[]) => unknown;
+    };
+    mutable.addText = wrapScaledMethod(mutable.addText.bind(slide) as (...args: unknown[]) => unknown);
+    mutable.addShape = wrapScaledMethod(mutable.addShape.bind(slide) as (...args: unknown[]) => unknown);
+    mutable.addTable = wrapScaledMethod(mutable.addTable.bind(slide) as (...args: unknown[]) => unknown);
+    return slide;
+  };
+
+  const cover = addVectorSlide();
   cover.background = { color: palette.bgDeep };
   cover.addShape(pptx.ShapeType.rect, {
     x: 0,
@@ -883,7 +938,7 @@ export async function buildVectorPrintHandbookPptx(params: {
     pageNo++;
   };
 
-  const tocSlide = pptx.addSlide();
+  const tocSlide = addVectorSlide();
   addChrome(tocSlide, "目录 / CONTENTS");
   const tocItems = validSections.slice(0, portrait ? 8 : 10);
   tocItems.forEach((sec, idx) => {
@@ -945,7 +1000,7 @@ export async function buildVectorPrintHandbookPptx(params: {
       const rowsPerPage = portrait ? 11 : 6;
       const chunks = Math.max(1, Math.ceil(rows.length / rowsPerPage));
       for (let c = 0; c < chunks; c++) {
-        const slide = pptx.addSlide();
+        const slide = addVectorSlide();
         addChrome(slide, chunks > 1 ? `${cleanTitle}（${c + 1}/${chunks}）` : cleanTitle, secIdx + 1);
         let curY = contentTop + 0.1;
         if (c === 0 && bullets.length > 0) {
@@ -1029,7 +1084,7 @@ export async function buildVectorPrintHandbookPptx(params: {
     } else {
       const pages = paginateBullets(bullets, portrait);
       pages.forEach((pageItems, pageIdx) => {
-        const slide = pptx.addSlide();
+        const slide = addVectorSlide();
         addChrome(slide, pages.length > 1 ? `${cleanTitle}（${pageIdx + 1}/${pages.length}）` : cleanTitle, secIdx + 1);
         slide.addShape(pptx.ShapeType.roundRect, {
           x: marginX,
@@ -1062,7 +1117,7 @@ export async function buildVectorPrintHandbookPptx(params: {
     }
   });
 
-  const endSlide = pptx.addSlide();
+  const endSlide = addVectorSlide();
   endSlide.background = { color: palette.bgDeep };
   endSlide.addShape(pptx.ShapeType.rect, {
     x: 0,

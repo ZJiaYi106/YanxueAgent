@@ -397,7 +397,7 @@ function buildDynamicSlideVisualSpecs(params: {
   const gradeStr = f.grades.join("、") || "中小学生";
   const days = Math.max(1, Math.min(7, f.days || project.plan?.itinerary.length || 3));
   const itinerary = project.plan?.itinerary || [];
-  const isPortrait = layoutMode === "portrait_a4";
+  const isPortrait = layoutMode !== "landscape_16_9";
   const heroSize = isPortrait ? "1024x1536" : "1536x1024";
   const userDirectivesText = [
     ...(project.userDirectives || []),

@@ -42,6 +42,7 @@ import {
   WorkBuddySyncSnapshot,
 } from "@/types/workbuddy";
 import { artifactBelongsToProject } from "@/lib/workbuddy/artifactMatch";
+import { getPageLayoutSpec } from "@/lib/export/pageLayout";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
 import type { ExportApiFormat } from "@/app/api/export/route";
 
@@ -966,10 +967,13 @@ export default function HomePage() {
       target === "proposal"
         ? latestProj.exportPreferences?.proposalPageLayout || "landscape_16_9"
         : latestProj.exportPreferences?.handbookPageLayout || "portrait_a4";
-    const pageCss =
-      layoutMode === "landscape_16_9"
-        ? "@page { size: 297mm 167mm; margin: 12mm 16mm; }"
-        : "@page { size: A4 portrait; margin: 18mm 16mm; }";
+    const layoutSpec = getPageLayoutSpec(layoutMode);
+    const printMargin = layoutSpec.isLandscape
+      ? "12mm 16mm"
+      : layoutMode === "portrait_a5"
+      ? "10mm 9mm"
+      : "18mm 16mm";
+    const pageCss = `@page { size: ${layoutSpec.cssPageSize}; margin: ${printMargin}; }`;
 
     printWin.document.write(`<!DOCTYPE html>
 <html lang="zh-CN">

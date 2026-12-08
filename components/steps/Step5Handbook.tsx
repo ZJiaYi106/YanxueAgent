@@ -22,6 +22,7 @@ import {
   Shapes,
 } from "lucide-react";
 import { ExportDocFormat, PageLayoutMode } from "@/types/project";
+import { pageLayoutLabel } from "@/lib/export/pageLayout";
 import { WorkBuddyArtifact, WorkBuddyDispatchJob, WorkBuddyDispatchTarget, WorkBuddySlideFocusRequest } from "@/types/workbuddy";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { FormatOptionsBar } from "./FormatOptionsBar";
@@ -116,7 +117,7 @@ export function Step5Handbook({
     dispatchingWorkBuddy ||
       (workBuddyJob && ["pending", "dispatched", "running"].includes(workBuddyJob.status))
   );
-  const layoutSummary = selectedLayout === "landscape_16_9" ? "横版 16:9" : "竖版 A4";
+  const layoutSummary = pageLayoutLabel(selectedLayout);
   const formatSummary = selectedFormats.map((f) => f.toUpperCase()).join(" / ");
 
   const pages = currentDoc?.sections || [];
@@ -212,6 +213,7 @@ export function Step5Handbook({
               pageCount={selectedPageCount}
               onChangePageCount={(count) => updateExportPreferences({ handbookPageCount: count })}
               compact
+              includeA5
             />
 
             <RagReferencePicker

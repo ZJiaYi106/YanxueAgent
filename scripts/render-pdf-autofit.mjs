@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 零溢出、零压脚自动适配 PDF 导出器（Chrome Headless + DOM Auto-Fit Guard）
- * 用法：node scripts/render-pdf-autofit.mjs "<input.html>" "<output.pdf>" "<landscape_16_9|portrait_a4>"
+ * 用法：node scripts/render-pdf-autofit.mjs "<input.html>" "<output.pdf>" "<landscape_16_9|portrait_a4|portrait_a5>"
  *
  * 核心保障：
  * 1. 全出血背景图 / 渐变蒙版（position: absolute / fixed 或 class 含 bg/overlay/scrim/backdrop）
@@ -15,17 +15,18 @@ import { execFileSync } from "child_process";
 
 const [inputHtml, outputPdf, layoutMode = "landscape_16_9"] = process.argv.slice(2);
 if (!inputHtml || !outputPdf) {
-  console.error("Usage: node scripts/render-pdf-autofit.mjs <input.html> <output.pdf> [landscape_16_9|portrait_a4]");
+  console.error("Usage: node scripts/render-pdf-autofit.mjs <input.html> <output.pdf> [landscape_16_9|portrait_a4|portrait_a5]");
   process.exit(1);
 }
 
 const isLandscape = layoutMode === "landscape_16_9";
+const pageSize = isLandscape ? "297mm 167mm" : layoutMode === "portrait_a5" ? "148mm 210mm" : "A4 portrait";
 let html = fs.readFileSync(inputHtml, "utf-8");
 
 const guardCss = `
 <style id="wb-autofit-guard-css">
   @page {
-    size: ${isLandscape ? "297mm 167mm" : "A4 portrait"};
+    size: ${pageSize};
     margin: 0;
   }
   html, body {

@@ -63,6 +63,12 @@ export const PAGE_LAYOUT_OPTIONS: Array<{
     desc: "标准竖版 A4 装订比例（210×297mm），学生手册默认推荐",
     icon: <RectangleVertical className="w-3.5 h-3.5" />,
   },
+  {
+    id: "portrait_a5",
+    label: "竖版 A5",
+    desc: "便携口袋手册比例（148×210mm），适合学生随身携带与快速翻阅",
+    icon: <RectangleVertical className="w-3.5 h-3.5" />,
+  },
 ];
 
 const PAGE_COUNT_PRESETS = [0, 12, 16, 20, 24];
@@ -77,6 +83,7 @@ interface FormatOptionsBarProps {
   onChangePageCount?: (count: number) => void;
   compact?: boolean;
   allowEmpty?: boolean;
+  includeA5?: boolean;
 }
 
 export function FormatOptionsBar({
@@ -89,6 +96,7 @@ export function FormatOptionsBar({
   onChangePageCount,
   compact = false,
   allowEmpty = false,
+  includeA5 = false,
 }: FormatOptionsBarProps) {
   return (
     <div
@@ -140,7 +148,7 @@ export function FormatOptionsBar({
           <div className="flex items-center gap-1.5 shrink-0 sm:border-l sm:border-slate-200 sm:pl-3">
             <span className="text-xs font-semibold text-slate-600">版面比例：</span>
             <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
-              {PAGE_LAYOUT_OPTIONS.map((opt) => {
+              {(includeA5 ? PAGE_LAYOUT_OPTIONS : PAGE_LAYOUT_OPTIONS.filter((opt) => opt.id !== "portrait_a5")).map((opt) => {
                 const active = pageLayout === opt.id;
                 return (
                   <button

@@ -21,8 +21,8 @@ export interface SupplierDirective {
 export interface ExportPrefsWrite {
   proposalFormats?: Array<"docx" | "pptx" | "md"> | null;
   handbookFormats?: Array<"docx" | "pptx" | "md"> | null;
-  proposalPageLayout?: "landscape" | "portrait" | null;
-  handbookPageLayout?: "landscape" | "portrait" | null;
+  proposalPageLayout?: "landscape" | "portrait" | "a5" | null;
+  handbookPageLayout?: "landscape" | "portrait" | "a5" | null;
 }
 
 export interface WriteDiff {
@@ -252,18 +252,19 @@ export function diffExportPrefs(
   const checkLayout = (
     key: "proposalPageLayout" | "handbookPageLayout",
     label: string,
-    value?: "landscape" | "portrait" | null
+    value?: "landscape" | "portrait" | "a5" | null
   ) => {
     if (!value) return;
-    // 归一到系统真实排版枚举：横版 landscape_16_9 / 竖版 portrait_a4
-    const target = value === "portrait" ? "portrait_a4" : "landscape_16_9";
+    // 归一到系统真实排版枚举：横版 landscape_16_9 / 竖版 portrait_a4 / 便携 portrait_a5
+    const target = value === "a5" ? "portrait_a5" : value === "portrait" ? "portrait_a4" : "landscape_16_9";
+    const targetLabel = value === "a5" ? "竖版 A5" : value === "portrait" ? "竖版 A4" : "横版 16:9";
     const curLayout = (current?.[key] as string | undefined) || (key === "handbookPageLayout" ? "portrait_a4" : "landscape_16_9");
     if (curLayout === target) {
-      diffs.push({ kind: "export", label: `${label}排版本就是${value === "portrait" ? "竖版" : "横版"}`, status: "failed", detail: "无需变更" });
+      diffs.push({ kind: "export", label: `${label}排版本就是${targetLabel}`, status: "failed", detail: "无需变更" });
       return;
     }
     (patch as Record<string, unknown>)[key] = target;
-    diffs.push({ kind: "export", label: `${label} → ${value === "portrait" ? "竖版 A4" : "横版 16:9"}`, status: "applied" });
+    diffs.push({ kind: "export", label: `${label} → ${targetLabel}`, status: "applied" });
   };
 
   checkFormats("proposalFormats", "方案导出", prefs.proposalFormats);
