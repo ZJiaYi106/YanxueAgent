@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import { Project } from "@/types/project";
 import { getWorkBuddyPaths } from "./jobs";
+import { getWorkBuddyArtifactProjectId } from "./bridge";
 
 export interface TargetPptxMatch {
   fileName: string;
@@ -48,24 +49,24 @@ export async function findTargetPptxFileForProject(
       const kind: "handbook" | "proposal" = isHandbookFile ? "handbook" : "proposal";
       const matchesKind = kind === desiredKind;
       const matchesProject = project.name ? f.includes(project.name.slice(0, 8)) : false;
+      const ownerProjectId = await getWorkBuddyArtifactProjectId(f);
       return {
         fileName: f,
         fullPath,
         kind,
         matchesKind,
-        matchesProject,
+        matchesProject: ownerProjectId === project.id,
+        ownedByCurrentProject: ownerProjectId === project.id,
         mtimeMs: st.mtimeMs,
       };
     })
   );
 
-  withStats.sort((a, b) => {
-    if (a.matchesKind !== b.matchesKind) return a.matchesKind ? -1 : 1;
-    if (a.matchesProject !== b.matchesProject) return a.matchesProject ? -1 : 1;
-    return b.mtimeMs - a.mtimeMs;
-  });
+  const ownedCandidates = withStats.filter((f) => f.ownedByCurrentProject && f.matchesKind);
+  ownedCandidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
-  const best = withStats[0];
+  const best = ownedCandidates[0];
+  if (!best) return null;
   return {
     fileName: best.fileName,
     fullPath: best.fullPath,

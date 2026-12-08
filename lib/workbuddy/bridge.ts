@@ -361,6 +361,11 @@ export async function readExportedContext() {
   }
 }
 
+export async function getWorkBuddyArtifactProjectId(fileName: string): Promise<string | undefined> {
+  const manifest = await readManifest();
+  return manifest.records[path.basename(fileName)]?.projectId;
+}
+
 /**
  * 接收来自 WorkBuddy（MCP / Webhook）的产物并落盘至 inbox 目录
  */
