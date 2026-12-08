@@ -1,3 +1,5 @@
+import { NATURAL_COPYWRITING_RULES } from "./copywriting";
+
 export const PROPOSAL_SECTIONS = [
   { key: "overview", title: "一、项目概述" },
   { key: "philosophy", title: "二、设计理念与课程主线" },
@@ -23,6 +25,7 @@ export const PROPOSAL_PROMPT = `你要撰写《{{project_title}}研学方案》�
 - 机构信息与文风偏好：{{org_profile}}
 
 写作要求：
+${NATURAL_COPYWRITING_RULES}
 1. 面向学校领导与家长，专业、规范、可落地，避免空话套话。
 2. **【最高铁律·零虚构场馆与原话保真】严禁画蛇添足、严禁编造任何用户未明确点名的具体场馆/园区/博物馆/高校/企业/餐厅/酒店名称！**
    - 若项目需求、规划清单及用户对话均未明确指定具体场馆名（且已选资源中无**与目的地同城**的明确场馆供应商），**绝对禁止**自行脑补“北京科技园”“科技园展区”“中关村科技馆”“XX实验基地”等任何不存在或未经用户确认的具体名称！

@@ -11,6 +11,7 @@ import {
   resolveImageGenConfig,
 } from "@/lib/image/nyroImageClient";
 import { getWorkBuddyPaths } from "./jobs";
+import { NATURAL_COPYWRITING_RULES } from "@/lib/agent/prompts/copywriting";
 import { findTargetPptxFileForProject } from "./pptxTargetFinder";
 import { getOrderedSlideParts } from "./pptxSlideOrder";
 import { backupSlideSnapshot } from "./pptxXmlSurgicalEditor";
@@ -1253,6 +1254,7 @@ export async function editPptxSlideContent(params: {
   const prompt = `你是顶级教育提案 PPT 单页视觉与内容编辑。请严格按【用户最新指令】，输出用于直接调用 gpt-image-2.6 真实生图并重绘当前 PPT **第 ${resolvedSlideIdx} 页（共 ${totalSlides} 页）**的结构化 JSON。
 
 ## 必须 100% 遵守的铁律
+${NATURAL_COPYWRITING_RULES}
 1. ${pageRoleDirective}
 2. ${photoSubjectDirective}
 3. ${ribbonDirective}

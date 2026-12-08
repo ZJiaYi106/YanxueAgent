@@ -1,6 +1,7 @@
 import { PageLayoutMode, Project } from "@/types/project";
 import { wantsSceneOnlyPhotography } from "./slideEditUtils";
 import { MaterializedReferencePack } from "@/lib/rag/referenceExtractor";
+import { NATURAL_COPYWRITING_RULES } from "@/lib/agent/prompts/copywriting";
 
 /**
  * 后台写死的《研学方案 PPT》默认四段式核心结构 + 纪实摄影多图画报规范：
@@ -630,6 +631,7 @@ export function buildLockedProposalPptStructureLines(params: {
   } else {
     lines.push(
       `> **🔒 后台写死标杆成品视觉体系（未经用户在对话框主动更改，严禁偏离！）**：`,
+      NATURAL_COPYWRITING_RULES,
       `> 1. **100% 真实纪实实拍画风**：全部采用后台已生成的真实单反纪实摄影图，**严禁生成或模仿漫画/动漫/扁平插画风格**；`,
       `> 2. **一页多图杂志拼贴（严禁全套千篇一律“单图+文字”！）**：所有核心内页必须嵌入后台为该页配齐的 **2~3 张互不重复实拍图**，严格轮换三大标杆版式：**【左 2 张上下拼贴 + 右文案】→【顶部标题 + 中部横排 3 张等宽实拍图 + 底部双栏细线说明】→【左侧极简编号步骤 + 右侧“上 1 宽图 + 下 2 方图”3 图拼贴】**；`,
       `> 3. **全套内页单一统一配色（彻底杜绝一会儿深蓝、一会儿纯黑、一会儿白底的割裂冲突！）**：`,
@@ -655,7 +657,7 @@ export function buildLockedProposalPptStructureLines(params: {
 
   if (referencePacks.length > 0) {
     lines.push(
-      `- 可参考知识库蓝本（\`reference-blueprint.md\`）的标题语感与呼吸感，但**配色与内页底色必须严格服从上方锁死的统一暖纸白 \`${palette.interiorBg}\` 规范，不可被样板带偏成深浅混杂冲突色！**`
+      `- 可参考知识库蓝本（\`reference-blueprint.md\`）的页面呼吸感与信息层级，但**标题严禁模仿口号式/对仗式表达，且配色与内页底色必须严格服从上方锁死的统一暖纸白 \`${palette.interiorBg}\` 规范，不可被样板带偏成深浅混杂冲突色！**`
     );
   }
 

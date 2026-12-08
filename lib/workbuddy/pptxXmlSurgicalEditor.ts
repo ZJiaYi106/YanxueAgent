@@ -13,6 +13,7 @@ import {
   resolveSlideIndices,
   userExplicitlyRequestedHandbookPriceOrSupplier,
 } from "./slideEditUtils";
+import { NATURAL_COPYWRITING_RULES } from "@/lib/agent/prompts/copywriting";
 
 const EMU_PER_IN = 914400;
 
@@ -1177,6 +1178,8 @@ export async function surgicalEditPptxSlideXml(params: {
   const prompt = `你是顶级 PPTX OOXML 版面精修专家。当前你要对「${targetFile.fileName}」**第 ${resolvedSlideIdx} 页（共 ${totalSlides} 页，画布尺寸宽 ${slideWidthIn}in × 高 ${slideHeightIn}in，页面底色 #${pageBgHex}）**执行**原位精准局部修改**。
 
 ## 核心铁律（极其重要！）
+${NATURAL_COPYWRITING_RULES}
+（以上文案红线仅约束你新增或改写的文字；用户未要求改写的原有文字不要为了风格而擅自重写。）
 1. **100% 尊重并保留原页设计**：绝不能把没要求删的顶部主视觉、问答卡片、评分表、徽章圆环、页脚删掉！只删用户点名不要的模块及其附属边框/装饰/小字！
 2. **彻底清理关联元素**：如果用户要求删除某个区块（如「成长盖章处」虚线框、「底部红条和白字」），必须把该区块对应的**外框形状、内部标题、内部小字、装饰线**的 \`idx\` **全部**列入 \`deleteIndices\`，绝不留下孤零零的空框或残字！
 3. **关联提示语同步修正**：如果页面上其他地方还残留了提到已删模块的提示字（例如删除“成长盖章处”后，上方还写着“完成后请老师在对应徽章上盖章”），请用 \`updateTexts\` 把它自然改成无盖章字样的贴合表述（如“完成后请同伴与老师共同点亮成长星徽”）。
