@@ -15,6 +15,7 @@ import { StepId, StepStatus } from "@/types/project";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { AgentHoverCapsule } from "@/components/inspector/AgentHoverCapsule";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
+import { UserMenu } from "@/components/auth/UserMenu";
 
 const WORKFLOW_STEPS: Array<{ id: StepId; label: string }> = [
   { id: 1, label: "需求采集" },
@@ -374,6 +375,8 @@ export const TopHeader = React.memo(function TopHeader({
             <Settings className="w-3.5 h-3.5 text-[#52524E] shrink-0" />
             <span className="hidden md:inline">设置</span>
           </button>
+
+          <UserMenu />
         </div>
       </div>
 

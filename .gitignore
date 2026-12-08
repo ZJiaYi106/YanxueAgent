@@ -29,3 +29,7 @@ workbuddy-sync/inbox/*
 
 # Locally compiled helper binary; rebuild from scripts/pdf-slide-renderer.swift
 scripts/pdf-slide-renderer
+
+# Local authentication runtime data
+data/auth/users.json
+data/auth/*.tmp
