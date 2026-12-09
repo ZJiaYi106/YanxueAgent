@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { PlanChecklist } from "@/types/project";
 import { useProjectStore } from "@/lib/store/projectStore";
+import { TextShimmer } from "@/components/ui/text-shimmer";
+import { BorderTrail } from "@/components/ui/border-trail";
 import { generateId } from "@/lib/utils";
 
 interface Step2PlanProps {
@@ -172,26 +174,27 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
   if (loading) {
     return (
       <div className="space-y-4">
-        <div className="bg-white rounded-card border border-blue-200 p-6 shadow-card space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center animate-pulse">
-              <Sparkles className="w-5 h-5" />
+        <div className="relative overflow-hidden bg-card rounded-card border border-accent-border p-6 shadow-card space-y-4">
+          <BorderTrail active duration={3.6} />
+          <div className="relative z-10 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-accent border border-accent-border text-accent-foreground flex items-center justify-center animate-pulse">
+              <Sparkles className="w-5 h-5" strokeWidth={1.75} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Planner 正在执行 ReAct 循环拆解研学规划清单...
+              <h3 className="text-sm font-bold text-foreground">
+                <TextShimmer tone="ink">Planner 正在执行 ReAct 循环拆解研学规划清单...</TextShimmer>
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                正在检索知识库新课标要点 → 查询目的地历史天气与人流 → 核算首末日车程安全边界（可在右栏 Reasoning 查看实时思考链）
+              <p className="text-xs text-muted-foreground mt-0.5">
+                正在检索知识库新课标要点 → 查询目的地历史天气与人流 → 核算首末日车程安全边界
               </p>
             </div>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+          <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
             {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="h-28 rounded-xl bg-slate-100 animate-pulse p-4 space-y-2">
-                <div className="h-4 w-1/3 bg-slate-200 rounded" />
-                <div className="h-3 w-full bg-slate-200 rounded" />
-                <div className="h-3 w-4/5 bg-slate-200 rounded" />
+              <div key={i} className="h-28 rounded-xl bg-secondary animate-pulse p-4 space-y-2">
+                <div className="h-4 w-1/3 bg-border rounded" />
+                <div className="h-3 w-full bg-border/80 rounded" />
+                <div className="h-3 w-4/5 bg-border/80 rounded" />
               </div>
             ))}
           </div>
@@ -202,19 +205,19 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
 
   if (!plan) {
     return (
-      <div className="bg-white rounded-card border border-slate-200 shadow-card p-10 text-center space-y-4">
-        <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#2563EB] flex items-center justify-center mx-auto">
-          <Sparkles className="w-6 h-6" />
+      <div className="bg-card rounded-card border border-border shadow-card p-10 text-center space-y-4">
+        <div className="w-12 h-12 rounded-2xl bg-accent border border-accent-border text-accent-foreground flex items-center justify-center mx-auto">
+          <Sparkles className="w-6 h-6" strokeWidth={1.75} />
         </div>
         <div className="space-y-1">
-          <h3 className="text-base font-bold text-slate-900">尚未生成研学智能规划清单</h3>
-          <p className="text-xs text-slate-500">
+          <h3 className="text-base font-bold text-foreground">尚未生成研学智能规划清单</h3>
+          <p className="text-xs text-muted-foreground">
             Agent 将结合您的需求表单、2022版新课标跨学科要求与安全规范，输出结构化六维任务清单
           </p>
         </div>
         <button
           onClick={onRegeneratePlan}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#2563EB] text-white hover:bg-blue-700"
+          className="liquid-btn-sky inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold"
         >
           <Sparkles className="w-4 h-4" />
           立即生成智能规划清单
@@ -243,10 +246,10 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
           <div className="space-y-1 max-w-2xl">
             <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-bold">
+              <span className="px-2 py-0.5 rounded-md bg-primary text-primary-foreground text-[11px] font-bold">
                 1. 项目定位与目标
               </span>
-              <h2 className="text-base font-bold text-slate-900">{plan.summary.title}</h2>
+              <h2 className="text-base font-bold text-foreground">{plan.summary.title}</h2>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">{plan.summary.positioning}</p>
           </div>
@@ -262,7 +265,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
-              <BookOpen className="w-3.5 h-3.5 text-[#2563EB]" />
+              <BookOpen className="w-3.5 h-3.5 text-accent-foreground" strokeWidth={1.75} />
               三维研学目标（可勾选、编辑、排序、增删；也可在左侧对话让 Agent 局部调整）
             </span>
             <button
@@ -281,7 +284,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                   ],
                 })
               }
-              className="inline-flex items-center gap-1 text-xs text-[#2563EB] hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-medium text-accent-foreground hover:underline"
             >
               <Plus className="w-3.5 h-3.5" /> 新增目标
             </button>
@@ -304,13 +307,13 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                   next[idx] = { ...obj, checked: !obj.checked };
                   patchPlan({ ...plan, objectives: next });
                 }}
-                className="mt-0.5 text-[#2563EB] shrink-0"
+                className="mt-0.5 text-primary shrink-0"
               >
                 {obj.checked ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4 text-slate-400" />}
               </button>
 
               <div className="flex-1 min-w-0 text-xs">
-                <span className="inline-block px-2 py-0.5 rounded bg-blue-100 text-[#2563EB] font-semibold text-[10px] mr-2">
+                <span className="inline-block px-2 py-0.5 rounded bg-accent border border-accent-border/70 text-accent-foreground font-semibold text-[10px] mr-2">
                   {obj.dimension}
                 </span>
                 {editingId === obj.id ? (
@@ -330,7 +333,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                           setEditingId(null);
                         }
                       }}
-                      className="flex-1 px-2.5 py-1 rounded border border-[#2563EB] text-xs bg-white"
+                      className="flex-1 px-2.5 py-1 rounded border border-ring text-xs bg-background"
                     />
                     <button
                       onClick={() => {
@@ -339,7 +342,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                         patchPlan({ ...plan, objectives: next });
                         setEditingId(null);
                       }}
-                      className="px-2 py-1 rounded bg-[#2563EB] text-white"
+                      className="px-2 py-1 rounded bg-primary text-primary-foreground"
                     >
                       <Check className="w-3.5 h-3.5" />
                     </button>
@@ -355,7 +358,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                     setEditingId(obj.id);
                     setEditDraft(obj.content);
                   }}
-                  className="p-1 hover:text-[#2563EB]"
+                  className="p-1 hover:text-accent-foreground"
                   title="编辑"
                 >
                   <Pencil className="w-3.5 h-3.5" />
@@ -393,8 +396,8 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
       <div className="bg-white rounded-card border border-slate-200 shadow-card p-5 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CalendarDays className="w-4 h-4 text-[#2563EB]" />
-            <h3 className="text-sm font-bold text-slate-900">2. 行程框架（具体时间与活动安排）</h3>
+            <CalendarDays className="w-4 h-4 text-accent-foreground" strokeWidth={1.75} />
+            <h3 className="text-sm font-bold text-foreground">2. 行程框架（具体时间与活动安排）</h3>
           </div>
           <button
             onClick={() => {
@@ -417,7 +420,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                 ],
               });
             }}
-            className="inline-flex items-center gap-1 text-xs text-[#2563EB] hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-medium text-accent-foreground hover:underline"
           >
             <Plus className="w-3.5 h-3.5" /> 新增一天
           </button>
@@ -443,11 +446,11 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                       next[idx] = { ...day, checked: !day.checked };
                       patchPlan({ ...plan, itinerary: next });
                     }}
-                    className="text-[#2563EB] shrink-0"
+                    className="text-primary shrink-0"
                   >
                     {day.checked ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4 text-slate-400" />}
                   </button>
-                  <span className="px-2 py-0.5 rounded-md bg-[#2563EB] text-white text-xs font-bold shrink-0">
+                  <span className="px-2 py-0.5 rounded-md bg-primary text-primary-foreground text-xs font-bold shrink-0">
                     Day {day.day} · {day.date}
                   </span>
                   <span className="font-bold text-xs text-slate-900 leading-snug break-words">{day.theme}</span>
@@ -503,8 +506,8 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80">
-                  <div className="text-[10px] font-bold text-blue-600 mb-1">上午 Morning</div>
+                <div className="bg-background p-2.5 rounded-lg border border-border/80">
+                  <div className="text-[10px] font-bold text-accent-foreground mb-1">上午 Morning</div>
                   <AutoResizeTextarea
                     minRows={2}
                     value={day.morning}
@@ -516,8 +519,8 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                     className="text-xs text-slate-700 leading-relaxed bg-transparent focus:outline-none"
                   />
                 </div>
-                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80">
-                  <div className="text-[10px] font-bold text-emerald-600 mb-1">下午 Afternoon</div>
+                <div className="bg-background p-2.5 rounded-lg border border-border/80">
+                  <div className="text-[10px] font-bold text-emerald-700 mb-1">下午 Afternoon</div>
                   <AutoResizeTextarea
                     minRows={2}
                     value={day.afternoon}
@@ -529,8 +532,8 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                     className="text-xs text-slate-700 leading-relaxed bg-transparent focus:outline-none"
                   />
                 </div>
-                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80">
-                  <div className="text-[10px] font-bold text-indigo-600 mb-1">晚间 Evening</div>
+                <div className="bg-background p-2.5 rounded-lg border border-border/80">
+                  <div className="text-[10px] font-bold text-primary mb-1">晚间 Evening</div>
                   <AutoResizeTextarea
                     minRows={2}
                     value={day.evening || ""}
@@ -576,7 +579,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                 ],
               })
             }
-            className="inline-flex items-center gap-1 text-xs text-[#2563EB] hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-medium text-accent-foreground hover:underline"
           >
             <Plus className="w-3.5 h-3.5" /> 新增课程模块
           </button>
@@ -602,7 +605,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                       next[idx] = { ...mod, checked: !mod.checked };
                       patchPlan({ ...plan, courseModules: next });
                     }}
-                    className="mt-0.5 text-[#2563EB] shrink-0"
+                    className="mt-0.5 text-primary shrink-0"
                   >
                     {mod.checked ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4 text-slate-400" />}
                   </button>
@@ -614,7 +617,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                       next[idx] = { ...mod, name: val };
                       patchPlan({ ...plan, courseModules: next });
                     }}
-                    className="font-bold text-xs text-slate-900 leading-snug bg-transparent border-b border-transparent focus:border-[#2563EB] focus:outline-none"
+                    className="font-bold text-xs text-foreground leading-snug bg-transparent border-b border-transparent focus:border-ring focus:outline-none"
                   />
                 </div>
                 <button
@@ -671,14 +674,14 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                     next[idx] = { ...res, checked: !res.checked };
                     patchPlan({ ...plan, resourceNeeds: next });
                   }}
-                  className="mt-0.5 text-[#2563EB]"
+                  className="mt-0.5 text-primary"
                 >
                   {res.checked ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4 text-slate-400" />}
                 </button>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-slate-800">[{res.category}]</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-[#2563EB] font-medium">
+                    <span className="font-bold text-foreground">[{res.category}]</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent border border-accent-border/70 text-accent-foreground font-medium">
                       {res.quantity}
                     </span>
                     <span
@@ -733,8 +736,8 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
       {/* 6. 待确认事项 */}
       <div className="bg-white rounded-card border border-slate-200 shadow-card p-5 space-y-3">
         <div className="flex items-center gap-2">
-          <HelpCircle className="w-4 h-4 text-[#2563EB]" />
-          <h3 className="text-sm font-bold text-slate-900">6. 待与校方确认事项（可填写确认结果）</h3>
+          <HelpCircle className="w-4 h-4 text-accent-foreground" strokeWidth={1.75} />
+          <h3 className="text-sm font-bold text-foreground">6. 待与校方确认事项（可填写确认结果）</h3>
         </div>
         <div className="space-y-2">
           {plan.pendingQuestions.map((pq, idx) => (
@@ -774,7 +777,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
       <div className="flex justify-end pt-1">
         <button
           onClick={onConfirmToStep3}
-          className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 shadow-sm transition-all"
+          className="liquid-btn-sky inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold"
         >
           确认规划清单，进入供应商匹配与预算
           <ArrowRight className="w-4 h-4" />

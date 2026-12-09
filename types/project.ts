@@ -266,7 +266,8 @@ export interface DocumentSection {
   key: string;
   title: string;
   content: string;
-  status: "idle" | "generating" | "done" | "stale";
+  status: "idle" | "generating" | "done" | "stale" | "error";
+  errorMessage?: string;
   updatedAt: string;
 }
 
@@ -363,6 +364,8 @@ export interface MemoryItem {
   key: string;
   label: string;
   value: unknown;
+  sourceProjectId?: string;
+  sourceProjectName?: string;
   updatedAt: string;
 }
 
@@ -434,12 +437,16 @@ export interface AppSettings {
   baseUrl: string;
   apiKey: string;
   model: string;
+  // 备用大模型容灾通道（主通道限流/超时/5xx 时自动无感 Failover）
+  fallbackBaseUrl?: string;
+  fallbackApiKey?: string;
+  fallbackModel?: string;
   orgName: string;
   orgLogo: string;
   orgQualification: string;
   orgStyle: string;
   contactPhone: string;
-  dataSource: "mock" | "http";
+  dataSource: "live" | "http";
   supplierApiBase: string;
   kbApiBase: string;
   apiToken: string;
@@ -450,6 +457,10 @@ export interface AppSettings {
   // 外部真实研学知识库（rag.dntai.online PageIndex + LLM Wiki）
   ragBaseUrl?: string;
   ragApiToken?: string;
+  // 外部真实环境工具（和风天气 QWeather + 高德地图 Web服务 AMap）
+  qweatherApiHost?: string;
+  qweatherApiKey?: string;
+  amapApiKey?: string;
   // AI 视觉生图与 PPT 视觉重塑引擎（gpt-image-2.6）
   imageGenEnabled?: boolean;
   imageGenBaseUrl?: string;

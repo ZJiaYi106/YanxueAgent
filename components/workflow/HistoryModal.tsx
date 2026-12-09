@@ -20,6 +20,7 @@ import {
 import { useProjectStore } from "@/lib/store/projectStore";
 import { formatCurrency } from "@/lib/utils";
 import { ModalShell } from "@/components/ui/ModalShell";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 
 interface HistoryModalProps {
   open: boolean;
@@ -36,6 +37,7 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
 
   const [tab, setTab] = useState<"messages" | "projects">("projects");
   const [keyword, setKeyword] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   if (!open) return null;
 
@@ -51,7 +53,8 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
   });
 
   return (
-    <ModalShell open={open} onClose={onClose} ariaLabel="历史项目与对话记录">
+    <>
+      <ModalShell open={open} onClose={onClose} ariaLabel="历史项目与对话记录">
       {/* 顶部标题与双栏切换 */}
         <div className="px-6 py-4 border-b border-[#EFECE6] bg-white flex items-center justify-between gap-4">
           <div className="inline-flex p-1 rounded-full bg-[#F7F7F5] border border-[#E8E6E1]">
@@ -217,9 +220,10 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
                           复制
                         </button>
                         <button
-                          onClick={() => deleteProject(proj.id)}
-                          className="p-1.5 rounded-full border border-[#E8E6E1] bg-white text-[#A8A29E] hover:text-[#B91C1C] hover:border-[#FECACA] hover:bg-[#FEF2F2] transition-colors"
+                          onClick={() => setPendingDelete({ id: proj.id, name: proj.name })}
+                          className="p-1.5 rounded-full border border-border bg-background text-[#A8A29E] hover:text-[#B91C1C] hover:border-[#FECACA] hover:bg-[#FEF2F2] transition-colors"
                           title="删除项目"
+                          aria-label={`删除项目 ${proj.name}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -231,6 +235,29 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
             </div>
           </>
         )}
-    </ModalShell>
+      </ModalShell>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setPendingDelete(null);
+        }}
+        title="确认删除该项目？"
+        description={
+          pendingDelete
+            ? `将永久移除「${pendingDelete.name}」的表单、规划清单、预算表与本地对话记录，此操作不可撤销。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        cancelLabel="保留项目"
+        variant="destructive"
+        onConfirm={() => {
+          if (pendingDelete) {
+            deleteProject(pendingDelete.id);
+            setPendingDelete(null);
+          }
+        }}
+      />
+    </>
   );
 }

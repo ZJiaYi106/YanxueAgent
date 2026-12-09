@@ -1,14 +1,15 @@
 import { KnowledgeEntry, Supplier, SupplierCategory } from "@/types/project";
 
 export interface ConnectorRuntimeConfig {
-  dataSource?: "mock" | "http";
+  dataSource?: "live" | "http";
   supplierApiBase?: string;
   kbApiBase?: string;
   apiToken?: string;
   ragBaseUrl?: string;
   ragApiToken?: string;
-  weatherApiBase?: string;
-  mapApiBase?: string;
+  qweatherApiHost?: string;
+  qweatherApiKey?: string;
+  amapApiKey?: string;
 }
 
 export interface SearchSupplierParams {
@@ -40,14 +41,29 @@ export interface KnowledgeConnector {
   search(params: SearchKnowledgeParams): Promise<KnowledgeSearchHit[]>;
 }
 
+export interface DailyWeatherForecast {
+  date: string;
+  textDay: string;
+  textNight: string;
+  tempMin: string;
+  tempMax: string;
+  precip: string;
+  windScaleDay: string;
+}
+
 export interface WeatherInfo {
   city: string;
+  locationId: string;
   dateFrom: string;
   dateTo?: string;
+  forecastAvailable: boolean;
   weatherSummary: string;
   tempRange: string;
+  dailyForecasts: DailyWeatherForecast[];
+  warnings: string[];
   holidayInfo: string;
   studyTourTips: string[];
+  source: string;
 }
 
 export interface WeatherConnector {
@@ -57,12 +73,20 @@ export interface WeatherConnector {
 export interface TravelEstimate {
   from: string;
   to: string;
+  fromFormatted: string;
+  toFormatted: string;
   mode: "大巴" | "高铁" | "飞机" | "步行";
   distanceKm: number;
-  durationMinutes: number;
+  durationMinutes: number | null;
+  tollsYuan?: number;
   safetyNote: string;
+  source: string;
 }
 
 export interface MapConnector {
-  estimateTravelTime(from: string, to: string, mode?: "大巴" | "高铁" | "飞机" | "步行"): Promise<TravelEstimate>;
+  estimateTravelTime(
+    from: string,
+    to: string,
+    mode?: "大巴" | "高铁" | "飞机" | "步行"
+  ): Promise<TravelEstimate>;
 }

@@ -9,7 +9,12 @@ import {
   SlidersHorizontal,
   ChevronDown,
   Sparkles,
+  Lock,
+  AlertTriangle,
+  RotateCcw,
 } from "lucide-react";
+import { SpotlightCard } from "@/components/ui/spotlight-card";
+import { Badge } from "@/components/ui/badge";
 import { ExportDocFormat, PageLayoutMode } from "@/types/project";
 import { pageLayoutLabel } from "@/lib/export/pageLayout";
 import { WorkBuddyArtifact, WorkBuddyDispatchJob, WorkBuddyDispatchTarget, WorkBuddySlideFocusRequest } from "@/types/workbuddy";
@@ -45,6 +50,8 @@ interface Step4ProposalProps {
   onRemoveWorkBuddyArtifact?: (fileName: string) => void;
   onGenerateFullProposal: () => void;
   onUpdateAffectedSections: () => void;
+  onResumeProposal?: () => void;
+  onRetryProposalSection?: (sectionKey: string) => void;
   onRefineSection: (
     sectionKey: string,
     sectionTitle: string,
@@ -71,8 +78,11 @@ export function Step4Proposal({
   onCancelWorkBuddyJob,
   onOpenWorkBuddy,
   onRemoveWorkBuddyArtifact,
+  onResumeProposal,
+  onRetryProposalSection,
   onConfirmToStep5,
 }: Step4ProposalProps) {
+  const proposal = useProjectStore((s) => s.getCurrentProject().proposal);
   const exportPreferences = useProjectStore((s) => s.getCurrentProject().exportPreferences);
   const destination = useProjectStore((s) => s.getCurrentProject().form.destination);
   const courseTheme = useProjectStore((s) => s.getCurrentProject().form.courseTheme);
@@ -104,6 +114,75 @@ export function Step4Proposal({
   const layoutSummary = pageLayoutLabel(selectedLayout);
   const formatSummary = selectedFormats.map((f) => f.toUpperCase()).join(" / ");
 
+  const failedSections = (proposal?.sections || []).filter((s) => s.status === "error");
+  const doneSectionsCount = (proposal?.sections || []).filter(
+    (s) => s.content.trim().length > 0 && s.status !== "error"
+  ).length;
+  const totalSectionsCount = proposal?.sections.length || 0;
+  const proposalCheckpointBanner =
+    (Boolean(generatingKey) || failedSections.length > 0) && totalSectionsCount > 0 ? (
+      <div
+        className={`rounded-2xl border px-4 py-3 text-xs space-y-2 ${
+          failedSections.length > 0
+            ? "bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]"
+            : "bg-[#FFF9EE] border-[#F5D7A4] text-[#92400E]"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-bold">
+            {generatingKey ? (
+              <Loader2 className="w-4 h-4 animate-spin text-[#C97A16] shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0" />
+            )}
+            <span>
+              {generatingKey
+                ? `正在逐章撰写方案底稿（已完成 ${doneSectionsCount}/${totalSectionsCount} 章）...`
+                : `方案底稿有 ${failedSections.length} 个章节生成中断（已完成 ${doneSectionsCount}/${totalSectionsCount} 章，已生成章节已保留）`}
+            </span>
+          </div>
+          {!generatingKey && failedSections.length > 0 && onResumeProposal && (
+            <button
+              type="button"
+              onClick={onResumeProposal}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" />
+              从中断处继续生成
+            </button>
+          )}
+        </div>
+        {failedSections.length > 0 && (
+          <div className="space-y-1.5 pt-1 border-t border-[#FECACA]/70">
+            {failedSections.map((sec) => (
+              <div
+                key={sec.key}
+                className="flex flex-wrap items-center justify-between gap-2 bg-white/80 rounded-xl px-3 py-1.5 text-[11px]"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="font-bold text-[#991B1B]">{sec.title}</span>
+                  {sec.errorMessage && (
+                    <span className="ml-2 text-[#B91C1C]/90">{sec.errorMessage}</span>
+                  )}
+                </div>
+                {onRetryProposalSection && (
+                  <button
+                    type="button"
+                    disabled={Boolean(generatingKey)}
+                    onClick={() => onRetryProposalSection(sec.key)}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[#FCA5A5] bg-white text-[#B91C1C] font-semibold hover:bg-[#FEE2E2] disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    重试本章
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    ) : null;
+
   const toggleFormat = (fmt: ExportDocFormat) => {
     const exists = selectedFormats.includes(fmt);
     const next = exists
@@ -124,19 +203,23 @@ export function Step4Proposal({
     >
       <div className="min-w-0 flex-1">
         {structureOverride ? (
-          <span>
-            <strong className="text-[#B45309]">✨ 已启用对话定制 PPT 结构：</strong>
-            <span className="text-[#151514]">
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <Sparkles className="w-3.5 h-3.5 text-accent-foreground shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <strong className="text-accent-foreground">已启用对话定制 PPT 结构：</strong>
+            <span className="text-foreground">
               {structureOverride.replace(/\s+/g, " ").slice(0, 120)}
               {structureOverride.length > 120 ? "..." : ""}
             </span>
           </span>
         ) : (
-          <span>
-            <strong className="text-[#151514]">🔒 标杆实拍 PPT 固定体系：</strong>
-            真实纪实实拍 + 一页多图拼贴 + 全套统一暖纸白底色（
-            {isOneDayTour ? "一日按小时时段与活动站点展开" : `${formDays || 3}日按天逐天展开`}）
-            <span className="text-[#8C8A84] ml-1.5">（如需调整或修改任意单页，直接在左侧 AI 对话栏下指令即可）</span>
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <Lock className="w-3.5 h-3.5 text-muted-foreground shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <strong className="text-foreground">标杆实拍 PPT 固定体系：</strong>
+            <span>
+              真实纪实实拍 + 一页多图拼贴 + 全套统一暖纸白底色（
+              {isOneDayTour ? "一日按小时时段与活动站点展开" : `${formDays || 3}日按天逐天展开`}）
+            </span>
+            <span className="text-muted-foreground">（如需调整或修改任意单页，直接在左侧 AI 对话栏下指令即可）</span>
           </span>
         )}
       </div>
@@ -173,13 +256,14 @@ export function Step4Proposal({
                 {selectedPageCount > 0 ? ` · ${selectedPageCount}页` : ""}
               </span>
               {structureOverride ? (
-                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#FFF9EE] text-[#B45309] font-bold border border-[#F5D7A4]">
-                  ✨ 自定义结构
-                </span>
+                <Badge variant="amber">
+                  <Sparkles className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
+                  自定义结构
+                </Badge>
               ) : (
-                <span className="hidden sm:inline-flex text-[11px] px-2.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#047857] font-semibold border border-[#A7F3D0]">
+                <Badge variant="success" className="hidden sm:inline-flex">
                   纪实多图标准版
-                </span>
+                </Badge>
               )}
             </div>
           </div>
@@ -254,6 +338,8 @@ export function Step4Proposal({
       <div className="space-y-4">
         {studioControlBar}
 
+        {proposalCheckpointBanner}
+
         {showJobBanner && workBuddyJob && (
           <WorkBuddyDispatchBanner
             job={workBuddyJob}
@@ -307,6 +393,7 @@ export function Step4Proposal({
   // 尚无任何方案成品时的首次启动引导卡
   return (
     <div className="space-y-4">
+      {proposalCheckpointBanner}
       {showJobBanner && workBuddyJob && (
         <WorkBuddyDispatchBanner
           job={workBuddyJob}
@@ -319,16 +406,20 @@ export function Step4Proposal({
         />
       )}
 
-      <div className="liquid-glass-card liquid-glass-sheen rounded-[26px] p-8 md:p-10 text-center space-y-5">
+      <SpotlightCard
+        spotlightColor="rgba(217, 154, 78, 0.14)"
+        spotlightSize={380}
+        className="rounded-[26px] p-8 md:p-10 text-center space-y-5"
+      >
         {generationInProgress ? (
           <WorkBuddyGenerationProgressCard job={workBuddyJob} dispatching={dispatchingWorkBuddy} />
         ) : (
           <>
-            <div className="relative z-10 w-12 h-12 rounded-2xl bg-[#FFF9EE] border border-[#F5D7A4] text-[#C97A16] flex items-center justify-center mx-auto">
-              <Presentation className="w-6 h-6" />
+            <div className="relative z-10 w-12 h-12 rounded-2xl bg-accent border border-accent-border text-accent-foreground flex items-center justify-center mx-auto">
+              <Presentation className="w-6 h-6" strokeWidth={1.75} aria-hidden="true" />
             </div>
             <div className="relative z-10 space-y-1.5 max-w-lg mx-auto">
-              <h3 className="text-base font-extrabold text-[#151514]">准备生成《研学旅行实施方案》</h3>
+              <h3 className="text-base font-extrabold text-foreground">准备生成《研学旅行实施方案》</h3>
               <p className="text-xs text-[#52524E] leading-relaxed">
                 默认按「真实纪实实拍 + 一页多图拼贴 + 全套统一暖纸白底色」生成高颜值演示方案，生成后可直接在演播厅预览并通过左侧 AI 对话实时修改任意单页
               </p>
@@ -373,7 +464,7 @@ export function Step4Proposal({
             </div>
           </>
         )}
-      </div>
+      </SpotlightCard>
     </div>
   );
 }

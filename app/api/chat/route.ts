@@ -119,6 +119,9 @@ export async function POST(req: NextRequest) {
       baseUrl: settings?.baseUrl,
       apiKey: settings?.apiKey,
       model: settings?.model,
+      fallbackBaseUrl: settings?.fallbackBaseUrl,
+      fallbackApiKey: settings?.fallbackApiKey,
+      fallbackModel: settings?.fallbackModel,
     };
     const connectorCfg = {
       dataSource: settings?.dataSource,
@@ -127,6 +130,9 @@ export async function POST(req: NextRequest) {
       apiToken: settings?.apiToken,
       ragBaseUrl: settings?.ragBaseUrl,
       ragApiToken: settings?.ragApiToken,
+      qweatherApiHost: settings?.qweatherApiHost,
+      qweatherApiKey: settings?.qweatherApiKey,
+      amapApiKey: settings?.amapApiKey,
     };
 
     // 提取真实有效的历史对话上下文（过滤掉前端刚插入的空助手占位消息）

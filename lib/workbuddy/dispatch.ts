@@ -610,8 +610,12 @@ function buildSelfContainedCloudPrompt(params: {
   );
   const omitCommercialData = isHandbookOnlyTarget && !allowHandbookPriceOrSupplier;
 
+  const orgIntro =
+    settings.orgName?.trim()
+      ? `「${settings.orgName.trim()}」${settings.orgQualification?.trim() ? `（资质：${settings.orgQualification.trim()}）` : ""}的`
+      : "";
   const lines: string[] = [
-    `你现在是「${settings.orgName}」（资质：${settings.orgQualification}）的首席研学规划专家与顶级视觉平面设计师。请严格基于以下真实项目数据与完整底稿，高质量、高审美、零遗漏地生成：${targetLabel}。`,
+    `你现在是${orgIntro}首席研学规划专家与顶级视觉平面设计师。请严格基于以下真实项目数据与完整底稿，高质量、高审美、零遗漏地生成：${targetLabel}。`,
     `期望交付格式：${formatText}。`,
     `指定版面比例（必须严格执行）：${
       target === "all"

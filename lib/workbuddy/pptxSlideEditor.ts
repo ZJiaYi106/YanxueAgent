@@ -16,6 +16,7 @@ import { findTargetPptxFileForProject } from "./pptxTargetFinder";
 import { getOrderedSlideParts } from "./pptxSlideOrder";
 import { backupSlideSnapshot } from "./pptxXmlSurgicalEditor";
 import { upgradeStackedScrimsToSmoothGradient } from "./pptxScrimSmoother";
+import { readServerOrgProfile } from "@/lib/server/studioStore";
 import {
   buildDocumentaryPhotoDna,
   detectColorPaletteOverride,
@@ -1364,7 +1365,7 @@ ${normalizedInstruction}
     slideIndex: resolvedSlideIdx,
     totalSlides,
     projectFooterLeft: `${project.form.schoolName || project.name} · ${project.form.courseTheme || "研学实践"}`,
-    orgName: orgName || "新未来（天津）教育科技有限公司",
+    orgName: orgName || readServerOrgProfile().orgName || "",
     generatedPhotosBase64,
     existingImagesBase64,
     suppressFooter: deleteBottomRibbon,

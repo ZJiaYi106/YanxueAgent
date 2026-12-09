@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   BudgetSheet,
   IntakeForm,
@@ -7,63 +8,107 @@ import {
   ResourceSelection,
   StepId,
   Supplier,
-  SupplierCategory,
   SupplierSelectionItem,
   ToolCallLog,
   isTeacherFreeMeal,
   isTeacherFreeTicket,
 } from "@/types/project";
 import { calcDaysBetween, generateId } from "@/lib/utils";
-import { ConnectorRuntimeConfig } from "./mcp/connectors";
+import {
+  ConnectorRuntimeConfig,
+  isAmapConfigured,
+  isQWeatherConfigured,
+  TravelEstimate,
+  WeatherInfo,
+} from "./mcp/connectors";
 import { getInitializedToolRegistry } from "./tools";
-import { REASONING_PROMPT, renderPrompt } from "./prompts";
-import { callLLMText, LLMRuntimeConfig, resolveLLMConfig } from "./llm";
+import {
+  callLLMJson,
+  callLLMToolStep,
+  LLMRuntimeConfig,
+  OpenAIToolSchema,
+  resolveLLMConfigCandidates,
+  ToolChatMessage,
+} from "./llm";
 
-const MATCH_CATEGORIES: Array<Exclude<SupplierCategory, "其它">> = [
-  "基地景点",
-  "旅行社",
-  "交通",
-  "讲师导师",
-  "保险",
-  "物料",
-];
+const MAX_REACT_ROUNDS = 6;
 
-function parseReActResponse(raw: string): {
-  thought: string;
-  action?: string;
-  actionInput?: Record<string, unknown>;
-  finalJson?: string;
+const JsonReActStepSchema = z.object({
+  thought: z.string(),
+  action: z.enum(["search_knowledge", "search_supplier", "get_weather", "estimate_travel_time", "finish"]),
+  actionInput: z.record(z.unknown()).optional(),
+  finalSummary: z.string().optional(),
+});
+
+function summarizeToolObservation(toolName: string, result: unknown): {
+  observation: string;
+  snippet: string;
 } {
-  const thoughtMatch = raw.match(/Thought:\s*([^\n]+(?:\n(?!Action:|Final:)[^\n]+)*)/i);
-  const thought = thoughtMatch ? thoughtMatch[1].trim() : raw.slice(0, 140).trim();
-
-  const finalIdx = raw.search(/Final:\s*/i);
-  if (finalIdx !== -1) {
-    const finalPart = raw.slice(finalIdx).replace(/^Final:\s*/i, "").trim();
-    return { thought, finalJson: finalPart };
-  }
-
-  const actionMatch = raw.match(/Action:\s*([a-zA-Z0-9_]+)/i);
-  const inputMatch = raw.match(/Action Input:\s*(\{[\s\S]*?\})/i);
-
-  let actionInput: Record<string, unknown> | undefined;
-  if (inputMatch) {
-    try {
-      actionInput = JSON.parse(inputMatch[1]);
-    } catch {
-      actionInput = {};
+  if (toolName === "search_knowledge" && Array.isArray(result)) {
+    const hits = result as Array<{ title?: string; content?: string }>;
+    if (hits.length === 0) {
+      return {
+        observation: "研学智库未命中直接相关资料，后续仅依据真实表单与对话约束规划。",
+        snippet: "",
+      };
     }
+    return {
+      observation: `命中 ${hits.length} 条研学智库资料：${hits.map((h) => `《${h.title || "资料"}》`).join("、")}`,
+      snippet: hits.map((h) => `【研学智库 · ${h.title || "资料"}】${(h.content || "").slice(0, 600)}`).join("\n"),
+    };
   }
 
-  return {
-    thought,
-    action: actionMatch?.[1]?.trim(),
-    actionInput,
-  };
+  if (toolName === "search_supplier" && Array.isArray(result)) {
+    const sups = result as Supplier[];
+    if (sups.length === 0) {
+      return {
+        observation: "真实合作单位库中暂无与当前条件直接匹配的记录，规划将保持中性场馆表述，绝不虚构场馆名。",
+        snippet: "",
+      };
+    }
+    const preview = sups
+      .slice(0, 5)
+      .map((s) => `${s.alias || s.name}（${s.rawCategory || s.category}/${s.city}）`)
+      .join("、");
+    return {
+      observation: `检索到 ${sups.length} 家真实合作候选单位：${preview}（实际选用由用户在 Step 3 勾选确认）。`,
+      snippet: `【真实合作单位库摸排参考】共命中 ${sups.length} 家：${preview}`,
+    };
+  }
+
+  if (toolName === "get_weather" && result && typeof result === "object") {
+    const w = result as WeatherInfo;
+    const obs = `${w.weatherSummary}（温度：${w.tempRange}）；节假日：${w.holidayInfo}${
+      w.warnings?.length ? `；官方预警：${w.warnings.join("、")}` : ""
+    }`;
+    return {
+      observation: obs,
+      snippet: `【实时气象与节假日核查 · ${w.source}】${obs}${
+        w.studyTourTips?.length ? `；安全提示：${w.studyTourTips.join("；")}` : ""
+      }`,
+    };
+  }
+
+  if (toolName === "estimate_travel_time" && result && typeof result === "object") {
+    const m = result as TravelEstimate;
+    const obs = `${m.fromFormatted} → ${m.toFormatted}（${m.mode}）：公路约 ${m.distanceKm}km${
+      m.durationMinutes !== null ? `，实测约 ${m.durationMinutes} 分钟` : ""
+    }${m.tollsYuan ? `，高速费约 ${m.tollsYuan} 元` : ""}。${m.safetyNote}`;
+    return {
+      observation: obs,
+      snippet: `【高德实时路程核查 · ${m.source}】${obs}`,
+    };
+  }
+
+  const fallback = JSON.stringify(result).slice(0, 320);
+  return { observation: fallback, snippet: "" };
 }
 
 /**
- * Step2 规划前 ReAct 信息采集（查询知识库课标/安全规范 + 目的地气候 + 车程时间）
+ * Step2 规划前动态 ReAct 自主调研循环：
+ * - 优先使用 OpenAI 原生 Function Calling (`tools / tool_calls`)，由大模型按真实项目条件自主决定调用哪些真实工具；
+ * - 若当前模型网关不支持原生 `tools`（如 ZeroCode 网关），无缝切至 JSON 动作规划动态循环（仍由大模型每轮自主决策工具与参数）；
+ * - 严格最多 6 轮、自动去重相同入参、零模拟工具与零假结论兜底。
  */
 export async function runPlanningReAct(params: {
   form: IntakeForm;
@@ -74,114 +119,263 @@ export async function runPlanningReAct(params: {
   toolLogs: ToolCallLog[];
   kbSnippets: string;
 }> {
+  const candidates = resolveLLMConfigCandidates(params.llmConfig);
+  if (candidates.length === 0) {
+    throw new Error("未配置可用的大模型 API Key，无法执行智能规划推理，请在右上角「设置」或 .env.local 中配置后重试。");
+  }
+
   const registry = getInitializedToolRegistry();
   const toolLogs: ToolCallLog[] = [];
   const rounds: ReasoningRound[] = [];
+  const collectedSnippets: string[] = [];
+  const calledSignatures = new Set<string>();
+
   const ctx = {
     connectorConfig: params.connectorConfig,
     onToolLog: (log: ToolCallLog) => toolLogs.push(log),
   };
 
-  const dest = params.form.destination || "北京";
-  const dep = params.form.departure || "本地";
-  const theme = params.form.courseTheme || "科技创新";
-  const grade = params.form.grades[0] || "初中";
+  // 只向模型暴露当前真正已配置就绪的规划调研工具（绝不暴露未配置工具或假工具）
+  const planningToolNames = new Set<string>(["search_knowledge", "search_supplier"]);
+  if (isQWeatherConfigured(params.connectorConfig)) {
+    planningToolNames.add("get_weather");
+  }
+  if (isAmapConfigured(params.connectorConfig)) {
+    planningToolNames.add("estimate_travel_time");
+  }
 
-  // Round 1: 检索课标与历史方案知识库
-  const r1 = await registry.call<Array<{ title: string; content: string }>>(
-    "search_knowledge",
-    { query: `${dest} ${theme} 课标 安全规范`, type: "全部", grade, topK: 4 },
-    ctx
+  const activeSchemas = registry.getSchemas().filter((s) => planningToolNames.has(s.name));
+  const openAITools: OpenAIToolSchema[] = activeSchemas.map((s) => ({
+    type: "function",
+    function: {
+      name: s.name,
+      description: s.description,
+      parameters: s.parameters,
+    },
+  }));
+
+  const formSummary = JSON.stringify(
+    {
+      schoolName: params.form.schoolName,
+      grades: params.form.grades,
+      studentCount: params.form.studentCount,
+      teacherCount: params.form.teacherCount,
+      departure: params.form.departure,
+      destination: params.form.destination,
+      startDate: params.form.startDate,
+      endDate: params.form.endDate,
+      days: params.form.days,
+      courseTheme: params.form.courseTheme === "其它" ? params.form.customTheme : params.form.courseTheme,
+      transport: params.form.transport,
+      budgetType: params.form.budgetType,
+      budgetAmount: params.form.budgetAmount,
+    },
+    null,
+    2
   );
-  rounds.push({
-    round: 1,
-    thought: `需要为${params.form.grades.join("、")}学生制定赴${dest}的「${theme}」规划清单，先检索知识库获取新课标跨学科要点、安全规范及同城优秀历史方案作为课程设计依据。`,
-    action: "search_knowledge",
-    actionInput: { query: `${dest} ${theme} 课标 安全规范`, type: "全部", grade, topK: 4 },
-    observation: `命中 ${r1.result.length} 条知识片段：${r1.result.map((x) => `《${x.title}》`).join("、")}`,
-  });
 
-  // Round 2: 查询出行日期天气与节假日人流
-  const r2 = await registry.call<{ weatherSummary: string; tempRange: string; holidayInfo: string }>(
-    "get_weather",
-    { city: dest, dateFrom: params.form.startDate || "2026-12-10", dateTo: params.form.endDate },
-    ctx
-  );
-  rounds.push({
-    round: 2,
-    thought: `已获得课标与安全标准，接下来核查${dest}在出行日期（${params.form.startDate || "近期"}）的气候温差与节假日客流风险，以便合理安排室内外活动时段。`,
-    action: "get_weather",
-    actionInput: { city: dest, dateFrom: params.form.startDate || "2026-12-10", dateTo: params.form.endDate },
-    observation: `${r2.result.weatherSummary}（${r2.result.tempRange}）；${r2.result.holidayInfo}`,
-  });
+  const executeToolSafely = async (
+    toolName: string,
+    args: Record<string, unknown>
+  ): Promise<{ observation: string; ok: boolean }> => {
+    if (!planningToolNames.has(toolName)) {
+      return {
+        ok: false,
+        observation: `工具「${toolName}」当前未启用或未配置 Key，请选择可用工具列表中的工具或直接收敛总结。`,
+      };
+    }
 
-  // Round 3: 估算出发地至目的地交通耗时
-  const r3 = await registry.call<{ distanceKm: number; durationMinutes: number; safetyNote: string }>(
-    "estimate_travel_time",
-    { from: dep, to: dest, mode: params.form.transport?.includes("高铁") ? "高铁" : "大巴" },
-    ctx
-  );
-  rounds.push({
-    round: 3,
-    thought: `核实从「${dep}」到「${dest}」的大交通距离与耗时，避免首末日行程过紧或违反单次连续行车安全规定。`,
-    action: "estimate_travel_time",
-    actionInput: { from: dep, to: dest, mode: params.form.transport?.includes("高铁") ? "高铁" : "大巴" },
-    observation: `距离约 ${r3.result.distanceKm}km，耗时约 ${r3.result.durationMinutes} 分钟。${r3.result.safetyNote}`,
-  });
+    const sig = `${toolName}::${JSON.stringify(args)}`;
+    if (calledSignatures.has(sig)) {
+      return {
+        ok: false,
+        observation: `已使用相同参数调用过「${toolName}」，无需重复调用，请换用其他工具或直接输出最终调研结论。`,
+      };
+    }
+    calledSignatures.add(sig);
 
-  // 若配置了真实 LLM，可执行一轮额外综合推理确认（最多6轮约束内）
-  const resolved = resolveLLMConfig(params.llmConfig);
-  if (resolved.enabled) {
     try {
-      const scratchpad = rounds
-        .map((r) => `Round ${r.round}\nThought: ${r.thought}\nAction: ${r.action}\nObservation: ${r.observation}`)
-        .join("\n\n");
-      const reactPrompt = renderPrompt(REASONING_PROMPT, {
-        task: `完成${dest}${theme}研学规划前序调研总结`,
-        tool_list_with_schema: JSON.stringify(registry.getSchemas()),
-        scratchpad,
-      });
-      const raw = await callLLMText({
-        prompt: reactPrompt,
+      const { result } = await registry.call(toolName, args, ctx);
+      const { observation, snippet } = summarizeToolObservation(toolName, result);
+      if (snippet) collectedSnippets.push(snippet);
+      return { ok: true, observation };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        observation: `工具「${toolName}」执行失败（${msg}），未编造任何离线替代数据。`,
+      };
+    }
+  };
+
+  let modeLabel = "原生 Function Calling";
+  let usedNativeTools = true;
+
+  // ==================== 通道 A：原生 OpenAI Function Calling 动态循环 ====================
+  const chatMessages: ToolChatMessage[] = [
+    {
+      role: "system",
+      content:
+        "你是研学旅行智能规划总策划的 ReAct 前置调研引擎。你必须根据项目表单自主判断需要调用哪些真实工具收集事实依据（如课标案例、真实合作单位、目的地真实天气预警、出发地至目的地真实车程）。\n规则：\n1. 只调用对当前项目确实有帮助的工具（例如出发地或目的地缺失时不要强行查车程；已获取足够事实后立刻收敛输出最终中文调研总结，不要凑轮数）。\n2. 严禁虚构任何场馆、温度、车程或供应商信息。\n3. 最多执行 6 轮。",
+    },
+    {
+      role: "user",
+      content: `请针对以下真实研学项目需求完成前置调研，收集完必要事实后给出精炼的调研结论：\n${formSummary}`,
+    },
+  ];
+
+  for (let step = 0; step < MAX_REACT_ROUNDS; step++) {
+    try {
+      const outcome = await callLLMToolStep({
+        messages: chatMessages,
+        tools: openAITools,
         config: params.llmConfig,
         temperature: 0.2,
-        maxTokens: 600,
-        disableThinking: true,
-        timeoutMs: 20_000,
+        maxTokens: 1200,
+        timeoutMs: 30_000,
       });
-      const parsed = parseReActResponse(raw);
-      rounds.push({
-        round: 4,
-        thought: parsed.thought || "已完成课标、气候与大交通核查，具备生成结构化规划清单的全部前置事实依据。",
-        isFinal: true,
-      });
-    } catch {
-      rounds.push({
-        round: 4,
-        thought: "已完成课标、安全规范、气候及大交通耗时交叉核验，信息完备，开始输出六维规划清单。",
-        isFinal: true,
-      });
+
+      if (outcome.kind === "final") {
+        rounds.push({
+          round: rounds.length + 1,
+          thought: outcome.content || "已完成全部必要真实工具调研，信息完备，可进入结构化规划清单生成。",
+          isFinal: true,
+        });
+        break;
+      }
+
+      chatMessages.push(outcome.rawAssistantMessage);
+
+      for (const tc of outcome.toolCalls) {
+        if (rounds.length >= MAX_REACT_ROUNDS - 1) break;
+        const { observation } = await executeToolSafely(tc.name, tc.argumentsParsed);
+        rounds.push({
+          round: rounds.length + 1,
+          thought: outcome.thought || `自主决策调用真实工具「${tc.name}」收集规划事实依据。`,
+          action: tc.name,
+          actionInput: tc.argumentsParsed,
+          observation,
+        });
+        chatMessages.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          name: tc.name,
+          content: observation,
+        });
+      }
+
+      if (rounds.length >= MAX_REACT_ROUNDS - 1) {
+        chatMessages.push({
+          role: "user",
+          content: "已达到最大调研轮次，请立即基于以上真实工具返回结果输出简明最终调研总结（不要再调用工具）。",
+        });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === "NATIVE_TOOLS_UNSUPPORTED" && step === 0) {
+        usedNativeTools = false;
+        break;
+      }
+      throw new Error(`大模型动态 ReAct 推理失败：${msg}`);
     }
-  } else {
+  }
+
+  // ==================== 通道 B：JSON 动作规划动态循环（兼容不支持原生 tools 的网关） ====================
+  if (!usedNativeTools) {
+    modeLabel = "JSON 动态 ReAct";
+    const allowedActionNames = Array.from(planningToolNames);
+    const scratchpadLines: string[] = [];
+
+    for (let step = 0; step < MAX_REACT_ROUNDS; step++) {
+      const isLastRound = step === MAX_REACT_ROUNDS - 1;
+      const prompt = `你是研学旅行智能规划总策划的动态 ReAct 调研引擎。请根据项目真实表单和已有工具观察结果，自主决定下一步是调用某个真实工具，还是信息已充分直接结束（action="finish"）。
+
+## 当前项目真实表单
+${formSummary}
+
+## 本轮可用真实工具（仅能从以下列表选择，或选 "finish" 结束调研）
+${JSON.stringify(activeSchemas, null, 2)}
+
+## 已有调研轨迹
+${scratchpadLines.length > 0 ? scratchpadLines.join("\n\n") : "（尚未调用工具，请优先根据项目需要选择最关键的真实工具开始调研）"}
+
+## 严格执行规则
+1. ${
+        isLastRound
+          ? '本轮为最后一轮，必须输出 action="finish" 并在 finalSummary 中汇总全部真实调研结论。'
+          : `自主决策是否需要调用 ${allowedActionNames.join(" / ")}；建议按需覆盖研学智库、合作单位、${
+              planningToolNames.has("get_weather") ? "真实天气预警、" : ""
+            }${planningToolNames.has("estimate_travel_time") ? "真实高德车程" : ""}后立即选 "finish" 收敛。`
+      }
+2. 不要重复调用相同工具与相同参数。
+3. 严格只输出单个合法 JSON 对象：
+{
+  "thought": "本轮思考推理（简明中文）",
+  "action": "${allowedActionNames.join("|")}|finish",
+  "actionInput": { ...调用工具时的入参对象，action为finish时省略 },
+  "finalSummary": "仅当 action 为 finish 时填写最终调研结论"
+}`;
+
+      const decision = await callLLMJson({
+        prompt,
+        schema: JsonReActStepSchema,
+        config: params.llmConfig,
+        maxTokens: 900,
+        disableThinking: true,
+      });
+
+      if (decision.action === "finish" || isLastRound) {
+        rounds.push({
+          round: rounds.length + 1,
+          thought: (decision.finalSummary || decision.thought || "").trim() || "已完成全部必要真实工具调研。",
+          isFinal: true,
+        });
+        break;
+      }
+
+      const args = (decision.actionInput || {}) as Record<string, unknown>;
+      const { observation } = await executeToolSafely(decision.action, args);
+      rounds.push({
+        round: rounds.length + 1,
+        thought: decision.thought,
+        action: decision.action,
+        actionInput: args,
+        observation,
+      });
+      scratchpadLines.push(
+        `Round ${rounds.length}\nThought: ${decision.thought}\nAction: ${decision.action}\nAction Input: ${JSON.stringify(
+          args
+        )}\nObservation: ${observation}`
+      );
+    }
+  }
+
+  // 若循环结束尚未写入 isFinal 结论，补充真实汇总
+  if (!rounds.some((r) => r.isFinal)) {
     rounds.push({
-      round: 4,
-      thought: "已完成课标、安全规范、气候及大交通耗时交叉核验，信息完备，开始输出六维规划清单。",
+      round: rounds.length + 1,
+      thought: `已完成 ${toolLogs.length} 次真实外部工具核验，即将基于收集到的真实事实生成规划清单。`,
       isFinal: true,
     });
   }
 
-  const kbSnippets = r1.result.map((k) => `【${k.title}】${k.content}`).join("\n");
-
+  const usedToolNames = Array.from(new Set(toolLogs.map((t) => t.tool)));
   const trace: ReasoningTrace = {
     id: generateId("trace"),
     step: 2 as StepId,
-    task: `Step2 智能规划调研（课标检索 + 气候排查 + 车程测算）`,
+    task: `Step2 动态 ReAct 自主调研（${modeLabel}）`,
     rounds,
-    summary: `共执行 ${rounds.length} 轮 ReAct 推理，调用 3 项外部工具（知识库/气象/地图），完成课标对齐与首末日交通可行性验证。`,
+    summary: `通过${modeLabel}自主执行 ${rounds.length} 轮推理，动态调用 ${toolLogs.length} 次真实工具（${
+      usedToolNames.join(" / ") || "无"
+    }）。`,
     createdAt: new Date().toISOString(),
   };
 
-  return { trace, toolLogs, kbSnippets };
+  return {
+    trace,
+    toolLogs,
+    kbSnippets: collectedSnippets.join("\n"),
+  };
 }
 
 /**
@@ -195,6 +389,7 @@ export async function runResourceMatchingReAct(params: {
 }): Promise<{
   resources: ResourceSelection;
   budget: BudgetSheet;
+  supplierCount: number;
   trace: ReasoningTrace;
   toolLogs: ToolCallLog[];
 }> {
@@ -206,12 +401,11 @@ export async function runResourceMatchingReAct(params: {
     onToolLog: (log: ToolCallLog) => toolLogs.push(log),
   };
 
-  const dest = params.form.destination || "天津";
-  const theme = params.form.courseTheme || "科技创新";
-  const days = Math.max(1, params.form.days || calcDaysBetween(params.form.startDate, params.form.endDate) || 3);
+  const dest = (params.form.destination || "").trim();
+  const days = Math.max(1, params.form.days || calcDaysBetween(params.form.startDate, params.form.endDate) || 1);
   const nights = Math.max(0, days - 1);
-  const stuCount = Math.max(1, params.form.studentCount || 120);
-  const teaCount = Math.max(0, params.form.teacherCount ?? 8);
+  const stuCount = Math.max(0, params.form.studentCount || 0);
+  const teaCount = Math.max(0, params.form.teacherCount || 0);
   const headcount = stuCount + teaCount;
   const freeMeal = isTeacherFreeMeal(params.form);
   const freeTicket = isTeacherFreeTicket(params.form);
@@ -255,7 +449,7 @@ export async function runResourceMatchingReAct(params: {
   const rawBudgetItems = [
     {
       category: "门票与基地课程",
-      name: `${dest}研学场馆/基地（待勾选供应商）`,
+      name: `${dest || "目标"}研学场馆/基地（待勾选供应商）`,
       unitPrice: 0,
       quantity: ticketQty,
       unit: "人",
@@ -266,7 +460,7 @@ export async function runResourceMatchingReAct(params: {
       ? [
           {
             category: "住宿保障",
-            name: `${dest}住宿（${nights}晚）`,
+            name: `${dest || "目的地"}住宿（${nights}晚）`,
             unitPrice: 0,
             quantity: headcount,
             unit: "人",
@@ -357,6 +551,7 @@ export async function runResourceMatchingReAct(params: {
       matchedAt: new Date().toISOString(),
     },
     budget: budgetCall.result,
+    supplierCount: allRes.result.length,
     trace,
     toolLogs,
   };

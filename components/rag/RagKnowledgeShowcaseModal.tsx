@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
+import { ModalShell } from "@/components/ui/ModalShell";
 import {
   ObsidianKnowledgeGraph,
   RagGraphDocument,
@@ -118,8 +119,12 @@ export function RagKnowledgeShowcaseModal({ open, onClose }: RagKnowledgeShowcas
   const docxCount = docs.filter((d) => d.format === "DOCX").length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#151514]/25 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
-      <div className="bg-white rounded-[24px] border border-[#E8E6E1] shadow-2xl w-full max-w-6xl max-h-[93vh] flex flex-col overflow-hidden">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      panelClassName="max-w-6xl max-h-[93vh]"
+      ariaLabel="智学知识库与研学Agent知识网络图谱中枢"
+    >
         {/* 1. 纯白顶栏 */}
         <div className="px-5 py-3 bg-white border-b border-[#EFECE6] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -410,7 +415,6 @@ export function RagKnowledgeShowcaseModal({ open, onClose }: RagKnowledgeShowcas
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

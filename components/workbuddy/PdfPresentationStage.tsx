@@ -162,13 +162,13 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
 
   if (loading) {
     return (
-      <div className="h-[520px] rounded-xl bg-[#0B1120] border border-slate-800 flex flex-col items-center justify-center gap-3 text-slate-300">
-        <div className="w-11 h-11 rounded-2xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center">
-          <Loader2 className="w-5 h-5 animate-spin text-indigo-400" />
+      <div className="h-[520px] rounded-xl bg-stage border border-stage-border flex flex-col items-center justify-center gap-3 text-stone-300">
+        <div className="w-11 h-11 rounded-2xl bg-stage-accent/15 border border-stage-accent/30 flex items-center justify-center">
+          <Loader2 className="w-5 h-5 animate-spin text-stage-accent" />
         </div>
         <div className="text-center space-y-1">
           <div className="text-xs font-semibold text-white">正在构建高清幻灯片放映舞台...</div>
-          <div className="text-[11px] text-slate-400">首次解析自动生成全页高清缩略图并本地缓存，约 1~2 秒</div>
+          <div className="text-[11px] text-stone-400">首次解析自动生成全页高清缩略图并本地缓存，约 1~2 秒</div>
         </div>
       </div>
     );
@@ -400,7 +400,7 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
 
         {/* 模式 2：全页网格灯箱总览 */}
         {viewMode === "grid" && (
-          <div className="h-[450px] xl:h-[495px] overflow-y-auto p-5 bg-[#0A181D]/85">
+          <div className="h-[450px] xl:h-[495px] overflow-y-auto p-5 bg-[#141413]">
             <div
               className={`grid gap-4 ${
                 isPortrait
@@ -418,10 +418,10 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
                       setActiveIdx(idx);
                       setViewMode("stage");
                     }}
-                    className={`group text-left rounded-xl overflow-hidden bg-[#0E2027] border transition-all hover:-translate-y-0.5 ${
+                    className={`group text-left rounded-xl overflow-hidden bg-[#1D1C1A] border transition-all hover:-translate-y-0.5 ${
                       isActive
-                        ? "border-[#41F8FF] ring-2 ring-[#41F8FF]/45 shadow-[0_0_22px_rgba(65,248,255,0.3)]"
-                        : "border-white/12 hover:border-[#41F8FF]/65"
+                        ? "border-stage-accent ring-2 ring-stage-accent/40 shadow-[0_0_24px_rgba(232,150,63,0.28)]"
+                        : "border-white/10 hover:border-stage-accent/65"
                     }`}
                   >
                     <div className="relative overflow-hidden">
@@ -433,11 +433,11 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
                         className="w-full h-auto block object-cover group-hover:scale-[1.015] transition-transform duration-200"
                       />
                     </div>
-                    <div className="px-3 py-1.5 flex items-center justify-between text-[11px] bg-[#081418] border-t border-white/10">
-                      <span className="font-semibold text-cyan-50 tabular-nums">
+                    <div className="px-3 py-1.5 flex items-center justify-between text-[11px] bg-[#181715] border-t border-white/10">
+                      <span className="font-semibold text-[#F7EFE2] tabular-nums">
                         第 {String(sl.index).padStart(2, "0")} 页
                       </span>
-                      <span className="text-[10px] text-[#41F8FF] opacity-0 group-hover:opacity-100 transition-opacity">
+                      <span className="text-[10px] text-stage-accent opacity-0 group-hover:opacity-100 transition-opacity">
                         点击放大演示 →
                       </span>
                     </div>
@@ -450,11 +450,11 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
 
         {/* 模式 3：原生浏览器 PDF 视图 */}
         {viewMode === "native" && (
-          <div className="bg-[#0A181D] p-2">
+          <div className="bg-[#141413] p-2">
             <iframe
               src={fileUrl}
               title={title}
-              className="w-full h-[520px] rounded-xl bg-white border border-cyan-200/20"
+              className="w-full h-[520px] rounded-xl bg-white border border-white/15"
             />
           </div>
         )}
@@ -462,22 +462,22 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
 
       {/* 全屏影院级演示放映模式 */}
       {fullscreen && currentSlide && (
-        <div className="animate-modal-backdrop fixed inset-0 z-[100] bg-[#061115]/96 backdrop-blur-2xl flex flex-col select-none">
-          <div className="px-6 py-3 flex items-center justify-between bg-gradient-to-b from-black/75 to-transparent text-xs text-cyan-100">
+        <div className="animate-modal-backdrop fixed inset-0 z-[100] bg-[#11100F]/96 backdrop-blur-2xl flex flex-col select-none">
+          <div className="px-6 py-3 flex items-center justify-between bg-gradient-to-b from-black/75 to-transparent text-xs text-[#F5E9D6]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="px-3 py-0.5 rounded-full bg-[#06B6D4] text-white font-bold tabular-nums shadow-sm">
+              <span className="px-3 py-0.5 rounded-full bg-primary text-primary-foreground font-bold tabular-nums shadow-sm">
                 {String(safeIdx + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}
               </span>
               <span className="font-semibold text-white truncate">{title}</span>
             </div>
             <div className="flex items-center gap-3 shrink-0">
-              <span className="hidden sm:inline text-[11px] text-cyan-200/70">
+              <span className="hidden sm:inline text-[11px] text-[#D4C7B4]/75">
                 ← / → 或空格键翻页 · Esc 退出放映
               </span>
               <button
                 type="button"
                 onClick={() => setFullscreen(false)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 text-white font-semibold transition-colors"
               >
                 <Minimize2 className="w-3.5 h-3.5" />
                 退出全屏
@@ -490,7 +490,7 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
               type="button"
               onClick={goPrev}
               disabled={safeIdx === 0}
-              className="absolute left-4 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/10 hover:bg-[#06B6D4] border border-white/20 text-white backdrop-blur-md flex items-center justify-center transition-all disabled:opacity-15"
+              className="absolute left-4 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/10 hover:bg-primary border border-white/20 text-white backdrop-blur-md flex items-center justify-center transition-all disabled:opacity-15"
             >
               <ChevronLeft className="w-6 h-6" />
             </button>
@@ -501,20 +501,20 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
               src={currentSlide.url}
               alt={`${title} 第 ${currentSlide.index} 页`}
               onClick={goNext}
-              className="max-w-full max-h-full object-contain rounded-xl shadow-[0_30px_90px_rgba(0,0,0,0.82)] ring-1 ring-cyan-200/20 cursor-pointer"
+              className="max-w-full max-h-full object-contain rounded-xl shadow-[0_30px_90px_rgba(0,0,0,0.82)] ring-1 ring-white/15 cursor-pointer"
             />
 
             <button
               type="button"
               onClick={goNext}
               disabled={safeIdx >= total - 1}
-              className="absolute right-4 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/10 hover:bg-[#06B6D4] border border-white/20 text-white backdrop-blur-md flex items-center justify-center transition-all disabled:opacity-15"
+              className="absolute right-4 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/10 hover:bg-primary border border-white/20 text-white backdrop-blur-md flex items-center justify-center transition-all disabled:opacity-15"
             >
               <ChevronRight className="w-6 h-6" />
             </button>
           </div>
 
-          <div className="px-6 py-2.5 bg-black/70 border-t border-cyan-200/15 flex items-center gap-2 overflow-x-auto justify-center">
+          <div className="px-6 py-2.5 bg-black/70 border-t border-white/10 flex items-center gap-2 overflow-x-auto justify-center">
             {deck.slides.map((sl, idx) => (
               <button
                 key={`fs-th-${sl.index}`}
@@ -522,7 +522,7 @@ export function PdfPresentationStage({ fileName, fileUrl, title }: PdfPresentati
                 onClick={() => setActiveIdx(idx)}
                 className={`shrink-0 rounded-md overflow-hidden transition-all ${
                   idx === safeIdx
-                    ? "ring-2 ring-[#41F8FF] scale-105 opacity-100"
+                    ? "ring-2 ring-stage-accent scale-105 opacity-100"
                     : "opacity-45 hover:opacity-85 ring-1 ring-white/15"
                 }`}
               >

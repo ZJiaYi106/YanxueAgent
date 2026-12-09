@@ -258,7 +258,7 @@ export async function buildStudyDocumentDocx(params: {
       spacing: { after: 240 },
       children: [
         new TextRun({
-          text: settings.orgName || "研学实践教育中心",
+          text: settings.orgName?.trim() || "",
           size: 26,
           color: "2563EB",
           bold: true,
@@ -320,18 +320,27 @@ export async function buildStudyDocumentDocx(params: {
         }),
       ],
     }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 400 },
-      children: [
-        new TextRun({
-          text: `编制单位：${settings.orgName}（${settings.orgQualification}）`,
-          size: 22,
-          color: "64748B",
-          font: "PingFang SC",
-        }),
-      ],
-    }),
+    ...(settings.orgName?.trim() || settings.orgQualification?.trim()
+      ? [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 400 },
+            children: [
+              new TextRun({
+                text: `编制单位：${[
+                  settings.orgName?.trim(),
+                  settings.orgQualification?.trim() ? `（${settings.orgQualification.trim()}）` : "",
+                ]
+                  .filter(Boolean)
+                  .join("")}`,
+                size: 22,
+                color: "64748B",
+                font: "PingFang SC",
+              }),
+            ],
+          }),
+        ]
+      : []),
     new Paragraph({ children: [new PageBreak()] }),
   ];
 
@@ -387,7 +396,7 @@ export async function buildStudyDocumentDocx(params: {
                 },
                 children: [
                   new TextRun({
-                    text: `${settings.orgName}  |  ${project.name}`,
+                    text: [settings.orgName?.trim(), project.name].filter(Boolean).join("  |  "),
                     size: 18,
                     color: "64748B",
                     font: "PingFang SC",
@@ -439,7 +448,7 @@ export function buildBudgetExcelBuffer(project: Project, settings: AppSettings):
   const aoa: Array<Array<string | number>> = [
     [`${project.name} — 研学经费预算核算表`],
     [
-      `编制机构：${settings.orgName}`,
+      settings.orgName?.trim() ? `编制机构：${settings.orgName.trim()}` : "",
       "",
       `学校：${project.form.schoolName}`,
       `总人数：${headcount}人（${project.form.studentCount}生+${project.form.teacherCount}师）`,
@@ -593,16 +602,18 @@ export async function buildStudyDocumentPptx(params: {
   // 右上淡蓝装饰块
   cover.addShape(pptx.ShapeType.rect, { x: 9.2, y: 0, w: 4.13, h: 7.5, fill: { color: "EFF6FF" } });
 
-  cover.addText(settings.orgName || "研学实践教育中心", {
-    x: 1.0,
-    y: 1.15,
-    w: 7.8,
-    h: 0.45,
-    fontSize: 15,
-    bold: true,
-    color: PRIMARY,
-    fontFace: FONT,
-  });
+  if (settings.orgName?.trim()) {
+    cover.addText(settings.orgName.trim(), {
+      x: 1.0,
+      y: 1.15,
+      w: 7.8,
+      h: 0.45,
+      fontSize: 15,
+      bold: true,
+      color: PRIMARY,
+      fontFace: FONT,
+    });
+  }
 
   cover.addText(project.name || doc.title, {
     x: 1.0,
@@ -667,15 +678,17 @@ export async function buildStudyDocumentPptx(params: {
     });
   });
 
-  cover.addText(`资质备案：${settings.orgQualification || "研学实践承办机构"}`, {
-    x: 1.0,
-    y: 6.65,
-    w: 7.8,
-    h: 0.35,
-    fontSize: 11,
-    color: SLATE_MUTED,
-    fontFace: FONT,
-  });
+  if (settings.orgQualification?.trim()) {
+    cover.addText(`资质备案：${settings.orgQualification.trim()}`, {
+      x: 1.0,
+      y: 6.65,
+      w: 7.8,
+      h: 0.35,
+      fontSize: 11,
+      color: SLATE_MUTED,
+      fontFace: FONT,
+    });
+  }
 
   const validSections = doc.sections.filter((s) => s.content.trim().length > 0);
   const isDefaultProposalPpt =
@@ -938,7 +951,9 @@ export async function buildStudyDocumentPptx(params: {
       },
       {
         title: "透明费用概要",
-        text: `• ${budgetText}\n• 编制执行单位：${settings.orgName}`,
+        text: [`• ${budgetText}`, settings.orgName?.trim() ? `• 编制执行单位：${settings.orgName.trim()}` : ""]
+          .filter(Boolean)
+          .join("\n"),
       },
     ];
     summaryCards.forEach((sc, idx) => {
@@ -1226,9 +1241,14 @@ export async function buildStudyDocumentPptx(params: {
     align: "center",
     fontFace: FONT,
   });
-  endSlide.addText(
-    `${settings.orgName}   |   应急服务热线：${settings.contactPhone || "400-860-2026"}`,
-    {
+  const endFooterText = [
+    settings.orgName?.trim(),
+    settings.contactPhone?.trim() ? `应急服务热线：${settings.contactPhone.trim()}` : "",
+  ]
+    .filter(Boolean)
+    .join("   |   ");
+  if (endFooterText) {
+    endSlide.addText(endFooterText, {
       x: 1,
       y: 4.5,
       w: 11.33,
@@ -1237,8 +1257,8 @@ export async function buildStudyDocumentPptx(params: {
       color: "E2E8F0",
       align: "center",
       fontFace: FONT,
-    }
-  );
+    });
+  }
   // 点缀绿色徽章线
   endSlide.addShape(pptx.ShapeType.rect, { x: 5.66, y: 4.15, w: 2.0, h: 0.06, fill: { color: EMERALD } });
 
@@ -1264,7 +1284,14 @@ export function buildStudyDocumentMarkdown(params: {
     `> **主办学校**：${f.schoolName || "-"}（${f.grades.join("、") || "-"}）  `,
     `> **参与人数**：学生 ${f.studentCount} 人 + 带队教师 ${f.teacherCount} 人  `,
     `> **研学路线**：${f.departure || "-"} → ${f.destination || "-"}（${f.startDate} 至 ${f.endDate}，共 ${f.days} 天）  `,
-    `> **编制单位**：${settings.orgName}（${settings.orgQualification}）`,
+    settings.orgName?.trim() || settings.orgQualification?.trim()
+      ? `> **编制单位**：${[
+          settings.orgName?.trim(),
+          settings.orgQualification?.trim() ? `（${settings.orgQualification.trim()}）` : "",
+        ]
+          .filter(Boolean)
+          .join("")}`
+      : "",
     "",
     "---",
     "",

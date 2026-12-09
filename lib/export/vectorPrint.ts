@@ -806,7 +806,7 @@ export async function buildVectorPrintHandbookPptx(params: {
     ["主办学校", f.schoolName || "待定学校"],
     ["团组规模", `学生 ${f.studentCount || 0} 人 / 教师 ${f.teacherCount || 0} 人`],
     ["出行日期", `${f.startDate || "-"} 至 ${f.endDate || "-"}`],
-    ["编制单位", settings.orgName || "研学实践教育中心"],
+    ["编制单位", settings.orgName?.trim() || "待设置"],
   ].forEach(([label, value], idx) => {
     const col = idx % 2;
     const row = Math.floor(idx / 2);
@@ -901,17 +901,19 @@ export async function buildVectorPrintHandbookPptx(params: {
       margin: 0,
       fit: "shrink",
     });
-    slide.addText(settings.orgName || "研学实践教育中心", {
-      x: pageW - marginX - 1.65,
-      y: 0.33,
-      w: 1.65,
-      h: 0.25,
-      fontSize: 7.5,
-      color: palette.muted,
-      align: "right",
-      fontFace: FONT,
-      margin: 0,
-    });
+    if (settings.orgName?.trim()) {
+      slide.addText(settings.orgName.trim(), {
+        x: pageW - marginX - 1.65,
+        y: 0.33,
+        w: 1.65,
+        h: 0.25,
+        fontSize: 7.5,
+        color: palette.muted,
+        align: "right",
+        fontFace: FONT,
+        margin: 0,
+      });
+    }
     addLine(slide, marginX, pageH - 0.48, contentW, 0, palette.line, 0.8);
     slide.addText(`${project.name || doc.title}｜印刷矢量版`, {
       x: marginX,
@@ -1159,18 +1161,23 @@ export async function buildVectorPrintHandbookPptx(params: {
     fontFace: FONT,
     margin: 0,
   });
-  endSlide.addShape(pptx.ShapeType.roundRect, {
-    x: marginX,
-    y: portrait ? 3.1 : 3.8,
-    w: portrait ? contentW : pageW * 0.42,
-    h: 0.72,
-    fill: { color: "FFFFFF", transparency: 88 },
-    line: { color: "FFFFFF", transparency: 72, width: 0.8 },
-    rectRadius: 0.07,
-  });
-  endSlide.addText(
-    `${settings.orgName || "研学实践教育中心"}  ｜  应急服务热线：${settings.contactPhone || "400-860-2026"}`,
-    {
+  const endContactLine = [
+    settings.orgName?.trim(),
+    settings.contactPhone?.trim() ? `应急服务热线：${settings.contactPhone.trim()}` : "",
+  ]
+    .filter(Boolean)
+    .join("  ｜  ");
+  if (endContactLine) {
+    endSlide.addShape(pptx.ShapeType.roundRect, {
+      x: marginX,
+      y: portrait ? 3.1 : 3.8,
+      w: portrait ? contentW : pageW * 0.42,
+      h: 0.72,
+      fill: { color: "FFFFFF", transparency: 88 },
+      line: { color: "FFFFFF", transparency: 72, width: 0.8 },
+      rectRadius: 0.07,
+    });
+    endSlide.addText(endContactLine, {
       x: marginX + 0.16,
       y: (portrait ? 3.1 : 3.8) + 0.2,
       w: (portrait ? contentW : pageW * 0.42) - 0.32,
@@ -1180,8 +1187,8 @@ export async function buildVectorPrintHandbookPptx(params: {
       fontFace: FONT,
       margin: 0,
       fit: "shrink",
-    }
-  );
+    });
+  }
   endSlide.addText("PRINT VECTOR MASTER · ALL LAYOUT ELEMENTS ARE EDITABLE", {
     x: marginX,
     y: pageH - 0.45,

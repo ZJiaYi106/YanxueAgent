@@ -102,7 +102,7 @@ export function WorkBuddyArtifactViewer({
         );
       case "docx":
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-500/15 text-[#2563EB] text-[10px] font-bold">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 text-[10px] font-bold">
             <FileText className="w-3 h-3" /> DOCX
           </span>
         );

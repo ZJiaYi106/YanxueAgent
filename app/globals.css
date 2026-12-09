@@ -2,27 +2,66 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================================
+   Warm Editorial Paper & Terracotta — tweakcn / shadcn 语义设计令牌体系
+   三层架构：Primitive (HSL) → Semantic Tokens → Component Surface
+   主画布：纯白 #FFFFFF ｜ 暖纸次底：#F7F7F5 ｜ 品牌陶土：#B85A2B ｜ 琥珀金：#C97A16
+============================================================================ */
 :root {
-  --ink: #151514;
+  /* tweakcn / shadcn HSL Semantic Tokens */
+  --background: 0 0% 100%;
+  --foreground: 60 3% 8%;
+  --card: 0 0% 100%;
+  --card-foreground: 60 3% 8%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 60 3% 8%;
+  --primary: 20 62% 45%;
+  --primary-hover: 20 67% 37%;
+  --primary-foreground: 36 100% 98%;
+  --secondary: 45 14% 96%;
+  --secondary-foreground: 60 3% 16%;
+  --muted: 45 14% 96%;
+  --muted-foreground: 43 4% 53%;
+  --accent: 39 100% 97%;
+  --accent-foreground: 32 90% 37%;
+  --accent-border: 38 78% 80%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 160 84% 39%;
+  --warning: 32 95% 44%;
+  --border: 43 13% 90%;
+  --input: 42 12% 89%;
+  --ring: 35 69% 68%;
+  --stage: 60 3% 8%;
+  --stage-border: 60 3% 16%;
+  --stage-accent: 33 81% 56%;
+  --radius: 0.75rem;
+
+  /* 向后兼容既有语义别名 */
+  --ink: hsl(var(--foreground));
   --ink-secondary: #52524e;
-  --ink-muted: #8c8a84;
-  --bg: #ffffff;
-  --sidebar-bg: #f7f7f5;
-  --border-warm: #e8e6e1;
+  --ink-muted: hsl(var(--muted-foreground));
+  --bg: hsl(var(--background));
+  --sidebar-bg: hsl(var(--secondary));
+  --border-warm: hsl(var(--border));
   --amber-accent: #c97a16;
-  --amber-soft: #fff9ee;
-  --amber-border: #f5d7a4;
-  --success: #10b981;
-  --warning: #d97706;
-  --danger: #ef4444;
-  --btn-primary: #b85a2b;
-  --btn-primary-hover: #9e481f;
-  --btn-primary-shadow: rgba(184, 90, 43, 0.30);
+  --amber-soft: hsl(var(--accent));
+  --amber-border: hsl(var(--accent-border));
+  --danger: hsl(var(--destructive));
+  --btn-primary: hsl(var(--primary));
+  --btn-primary-hover: hsl(var(--primary-hover));
+  --btn-primary-shadow: rgba(184, 90, 43, 0.28);
+}
+
+@property --trail-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
 }
 
 html,
 body {
-  background-color: #ffffff;
+  background-color: #f3f0ea;
   color: #151514;
   font-family: "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -30,22 +69,29 @@ body {
 }
 
 /* ============================================================================
-   纯白极简暖调编辑风配色体系（对齐研学智库参考图）
-   主画布：纯白 #FFFFFF ｜ 侧栏/次底：暖灰白 #F7F7F5 ｜ 主按钮：墨黑 #151514
-   强调高亮：琥珀暖金 #D97706 / #FFF9EE / #F5D7A4 ｜ 在线绿：#10B981
+   Warm Editorial Paper Studio（暖宣纸画廊 × 磨砂浮岛 × 陶土琥珀）
+   外层画布：温润宣纸底 #F3F0EA + 极淡纸面微点阵 + 顶部 Paper Shader 柔光穹顶
+   内容卡片：洁净白纸 #FFFFFF + 内缘高光 + 多层暖灰阴影，形成鲜明悬浮纵深
 ============================================================================ */
 .liquid-sky-world {
   position: relative;
-  background-color: #ffffff;
-  background-image: none;
+  background-color: #f3f0ea;
+  background-image:
+    radial-gradient(rgba(140, 132, 118, 0.22) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 /* 1. 主浮岛容器（顶栏 / 侧栏 / 弹窗） */
 .liquid-glass {
   position: relative;
-  background: #ffffff;
-  border: 1px solid #e8e6e1;
-  box-shadow: 0 2px 10px -4px rgba(21, 21, 20, 0.05);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(230, 224, 214, 0.92);
+  box-shadow:
+    0 10px 30px -16px rgba(21, 21, 20, 0.14),
+    0 2px 6px -2px rgba(21, 21, 20, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 .liquid-glass-sheen {
@@ -54,51 +100,69 @@ body {
 }
 
 .liquid-glass-sheen::before {
-  content: none;
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.92) 50%, transparent 92%);
+  pointer-events: none;
+  z-index: 2;
 }
 
-/* 2. 六步工作流悬浮胶囊 */
+/* 2. 六步工作流悬浮凹槽胶囊 */
 .liquid-glass-pill {
   position: relative;
-  background: #f7f7f5;
-  border: 1px solid #e8e6e1;
-  box-shadow: 0 2px 8px -3px rgba(21, 21, 20, 0.04);
+  background: rgba(238, 234, 226, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(222, 216, 205, 0.95);
+  box-shadow:
+    inset 0 1.5px 3px rgba(21, 21, 20, 0.05),
+    0 6px 20px -12px rgba(21, 21, 20, 0.12);
 }
 
 .liquid-refract-backdrop {
   display: none;
 }
 
-/* 3. 主内容卡片 */
+/* 3. 主内容卡片（悬浮白纸质感） */
 .liquid-glass-card {
   position: relative;
-  background: #ffffff;
-  border: 1px solid #e8e6e1;
-  box-shadow: 0 2px 8px -4px rgba(21, 21, 20, 0.04);
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(228, 223, 214, 0.95);
+  box-shadow:
+    0 10px 28px -18px rgba(21, 21, 20, 0.14),
+    0 2px 6px -3px rgba(21, 21, 20, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 /* 4. 内嵌子卡 / 气泡 / 输入框 */
 .liquid-glass-subtle {
-  background: #ffffff;
-  border: 1px solid #e8e6e1;
-  box-shadow: 0 1px 4px -2px rgba(21, 21, 20, 0.04);
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(232, 227, 218, 0.95);
+  box-shadow:
+    0 2px 8px -4px rgba(21, 21, 20, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
-/* 5. 主按钮 / 激活胶囊 */
+/* 5. 主按钮 / 激活胶囊（暖陶土微渐变 + 内高光） */
 .liquid-btn-sky {
   position: relative;
-  background: var(--btn-primary);
+  background: linear-gradient(180deg, #c66432 0%, #b35425 100%);
   color: #ffffff;
-  border: 1px solid var(--btn-primary);
-  box-shadow: 0 2px 8px -2px var(--btn-primary-shadow);
-  transition: background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  border: 1px solid #a84d20;
+  box-shadow:
+    0 4px 12px -4px rgba(184, 90, 43, 0.42),
+    inset 0 1px 0 rgba(255, 240, 224, 0.28);
+  transition: background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
 }
 
 .liquid-btn-sky:hover:not(:disabled) {
-  background: var(--btn-primary-hover);
-  border-color: var(--btn-primary-hover);
-  transform: translateY(-0.5px);
-  box-shadow: 0 6px 16px -6px var(--btn-primary-shadow);
+  filter: brightness(0.95);
+  transform: translateY(-1px);
+  box-shadow:
+    0 8px 18px -6px rgba(184, 90, 43, 0.46),
+    inset 0 1px 0 rgba(255, 240, 224, 0.34);
 }
 
 .liquid-btn-sky:active:not(:disabled) {
@@ -161,56 +225,30 @@ body {
 }
 
 .liquid-studio-canvas .rounded-card {
-  border-radius: 18px;
-  background: #ffffff !important;
-  border: 1px solid #e8e6e1 !important;
-  box-shadow: 0 2px 8px -4px rgba(21, 21, 20, 0.04) !important;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(228, 223, 214, 0.95);
+  box-shadow:
+    0 10px 28px -18px rgba(21, 21, 20, 0.13),
+    0 2px 6px -3px rgba(21, 21, 20, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 /* 输入框配色（仅过渡边框与阴影，严禁 transition: all 导致 AutoResizeTextarea 改高度时卡顿抖动） */
 .liquid-studio-canvas input:not([type="checkbox"]):not([type="radio"]),
 .liquid-studio-canvas textarea,
 .liquid-studio-canvas select {
-  background-color: #ffffff;
-  border-color: #e5e3de;
+  background-color: hsl(var(--background));
+  border-color: hsl(var(--input));
   transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
 }
 
 .liquid-studio-canvas input:not([type="checkbox"]):not([type="radio"]):focus,
 .liquid-studio-canvas textarea:focus,
 .liquid-studio-canvas select:focus {
-  background-color: #ffffff;
-  border-color: #e6b873;
-  box-shadow: 0 0 0 3px rgba(245, 215, 164, 0.35);
-}
-
-/* 统一全站遗留蓝紫色主按钮与文字迁入暖陶土 + 暖琥珀体系 */
-.liquid-studio-canvas .bg-\[\#2563EB\],
-.liquid-studio-canvas .bg-indigo-600 {
-  background: var(--btn-primary) !important;
-  border-color: var(--btn-primary) !important;
-  box-shadow: 0 2px 8px -2px var(--btn-primary-shadow) !important;
-}
-
-.liquid-studio-canvas .bg-\[\#2563EB\]:hover:not(:disabled),
-.liquid-studio-canvas .bg-indigo-600:hover:not(:disabled) {
-  background: var(--btn-primary-hover) !important;
-  border-color: var(--btn-primary-hover) !important;
-}
-
-.liquid-studio-canvas .text-\[\#2563EB\],
-.liquid-studio-canvas .text-indigo-700,
-.liquid-studio-canvas .text-indigo-600 {
-  color: #b45309 !important;
-}
-
-.liquid-studio-canvas .bg-blue-50,
-.liquid-studio-canvas .bg-blue-50\/70 {
-  background-color: #fff9ee !important;
-}
-
-.liquid-studio-canvas .border-blue-200 {
-  border-color: #f5d7a4 !important;
+  background-color: hsl(var(--background));
+  border-color: hsl(var(--ring));
+  box-shadow: 0 0 0 3px hsl(var(--accent-border) / 0.38);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -485,10 +523,80 @@ body {
   100% { transform: translateX(100%); }
 }
 
+/* ============================================================================
+   motion-primitives & react-bits 精选微动效原语（全 GPU 合成 + 弱动效尊重）
+============================================================================ */
+@keyframes text-shimmer-sweep {
+  0% {
+    background-position: 120% center;
+  }
+  100% {
+    background-position: -20% center;
+  }
+}
+
+.text-shimmer {
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: text-shimmer-sweep var(--shimmer-duration, 2.2s) linear infinite;
+}
+
+@keyframes border-trail-spin {
+  from {
+    --trail-angle: 0deg;
+  }
+  to {
+    --trail-angle: 360deg;
+  }
+}
+
+.border-trail-ring {
+  background: conic-gradient(
+    from var(--trail-angle, 0deg),
+    transparent 0deg,
+    transparent 275deg,
+    rgba(232, 163, 77, 0.35) 310deg,
+    rgba(184, 90, 43, 0.92) 344deg,
+    rgba(245, 215, 164, 0.85) 356deg,
+    transparent 360deg
+  );
+  animation: border-trail-spin var(--trail-duration, 3.8s) linear infinite;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+@keyframes blur-text-reveal {
+  from {
+    opacity: 0;
+    filter: blur(7px);
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.blur-text-segment {
+  animation: blur-text-reveal 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .progress-count-pop,
   .progress-indeterminate,
-  .progress-fill-shine::after {
-    animation: none;
+  .progress-fill-shine::after,
+  .text-shimmer,
+  .border-trail-ring,
+  .blur-text-segment {
+    animation: none !important;
+  }
+  .text-shimmer {
+    color: hsl(var(--accent-foreground));
+    -webkit-text-fill-color: currentColor;
   }
 }

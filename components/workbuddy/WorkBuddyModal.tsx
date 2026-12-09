@@ -715,12 +715,21 @@ export function WorkBuddyModal({
                       : "bg-[#FFF9EE] border-[#F5D7A4] text-[#92400E]"
                   }`}
                 >
-                  <div className="font-bold">
-                    {cliStatus?.available
-                      ? `✅ 已检测到本机 CLI：${cliStatus.detectedCommand}${
-                          cliStatus.version ? `（v${cliStatus.version}）` : ""
-                        }`
-                      : "⚠️ 未检测到 codebuddy 命令，请先运行 npm install -g @tencent-ai/codebuddy-code"}
+                  <div className="font-bold flex items-center gap-1.5">
+                    {cliStatus?.available ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={2} aria-hidden="true" />
+                        <span>
+                          已检测到本机 CLI：{cliStatus.detectedCommand}
+                          {cliStatus.version ? `（v${cliStatus.version}）` : ""}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" strokeWidth={2} aria-hidden="true" />
+                        <span>未检测到 codebuddy 命令，请先运行 npm install -g @tencent-ai/codebuddy-code</span>
+                      </>
+                    )}
                   </div>
                   <div className="leading-relaxed">
                     <strong>首次使用只需 1 步登录</strong>：打开 Mac「终端」输入{" "}

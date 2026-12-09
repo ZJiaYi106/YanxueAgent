@@ -1,4 +1,5 @@
 export * from "./types";
 export * from "./supplierConnector";
 export * from "./knowledgeConnector";
-export * from "./envConnectors";
+export * from "./weatherConnector";
+export * from "./mapConnector";

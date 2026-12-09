@@ -25,6 +25,7 @@ import { useProjectStore } from "@/lib/store/projectStore";
 import { formatCurrency } from "@/lib/utils";
 import { Supplier } from "@/types/project";
 import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
+import { SlidingNumber } from "@/components/ui/sliding-number";
 
 function NumericCellInput({
   value,
@@ -932,15 +933,22 @@ export function Step3Resources({
                         ? "text-neutral-400"
                         : isOverBudget
                         ? "text-red-600"
-                        : "text-neutral-900"
+                        : "text-foreground"
                     }`}
                   >
-                    {budget.total > 0 ? formatCurrency(budget.total) : "待填报价"}
+                    {budget.total > 0 ? (
+                      <SlidingNumber value={budget.total} prefix="¥" useGrouping />
+                    ) : (
+                      "待填报价"
+                    )}
                   </td>
                   <td className="py-3 px-3 text-xs">
                     {budget.total > 0 ? (
                       <>
-                        人均 <strong className="text-neutral-900">{formatCurrency(budget.perPerson)}/人</strong>
+                        人均{" "}
+                        <strong className="text-foreground">
+                          <SlidingNumber value={budget.perPerson} prefix="¥" suffix="/人" useGrouping />
+                        </strong>
                         {budget.userBudgetPerPerson > 0 && (
                           <span className="font-normal text-neutral-500">
                             （目标人均 {formatCurrency(budget.userBudgetPerPerson)}）
@@ -966,7 +974,7 @@ export function Step3Resources({
       <div className="flex justify-end pt-1">
         <button
           onClick={onConfirmToStep4}
-          className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-semibold bg-[#B85A2B] text-white hover:bg-[#9E481F] shadow-sm transition-all"
+          className="liquid-btn-sky inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold"
         >
           资源与预算已确认，生成《研学方案》
           <ArrowRight className="w-4 h-4" />

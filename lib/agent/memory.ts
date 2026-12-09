@@ -109,9 +109,9 @@ export function buildProjectMemories(
     key: "org_profile",
     label: "机构信息与规则基线",
     value: {
-      机构名称: settings.orgName,
-      资质编号: settings.orgQualification,
-      文风偏好: settings.orgStyle,
+      机构名称: settings.orgName?.trim() || "未配置（可在系统设置填写）",
+      资质编号: settings.orgQualification?.trim() || "未配置",
+      文风偏好: settings.orgStyle || "未配置",
       安全师生比: `小学 1:${settings.primaryRatio} / 中学 1:${settings.middleRatio}`,
     },
     updatedAt: now,
@@ -123,41 +123,75 @@ export function buildProjectMemories(
 export function extractPreferencesFromArchivedProject(project: Project, existing: MemoryItem[]): MemoryItem[] {
   const now = new Date().toISOString();
   const map = new Map<string, MemoryItem>();
-  existing.forEach((m) => map.set(m.key, m));
-
-  const prevDests = Array.isArray(map.get("preferred_destinations")?.value)
-    ? (map.get("preferred_destinations")!.value as string[])
-    : [];
-  const nextDests = Array.from(new Set([project.form.destination, ...prevDests].filter(Boolean))).slice(0, 6);
-
-  map.set("preferred_destinations", {
-    id: "mem_long_dests",
-    scope: "long",
-    key: "preferred_destinations",
-    label: "历史常用目的地",
-    value: nextDests,
-    updatedAt: now,
+  existing.forEach((m) => {
+    if (m.id !== "mem_init_pref") map.set(m.key, m);
   });
 
-  if (project.budget) {
+  const dest = (project.form.destination || "").trim();
+  if (dest) {
+    const prevDests = Array.isArray(map.get("preferred_destinations")?.value)
+      ? (map.get("preferred_destinations")!.value as string[])
+      : [];
+    const nextDests = Array.from(new Set([dest, ...prevDests].filter(Boolean))).slice(0, 8);
+    map.set("preferred_destinations", {
+      id: "mem_long_dests",
+      scope: "long",
+      key: "preferred_destinations",
+      label: "历史真实研学目的地",
+      value: nextDests,
+      sourceProjectId: project.id,
+      sourceProjectName: project.name,
+      updatedAt: now,
+    });
+  }
+
+  if (project.budget && project.budget.total > 0 && project.budget.perPerson > 0) {
     map.set("budget_habit", {
       id: "mem_long_budget",
       scope: "long",
       key: "budget_habit",
-      label: "常用人均预算水位",
-      value: `约 ¥${project.budget.perPerson}/人（最近项目：${project.name}）`,
+      label: "历史实测人均预算参考",
+      value: `约 ¥${project.budget.perPerson}/人（合计 ¥${project.budget.total}）`,
+      sourceProjectId: project.id,
+      sourceProjectName: project.name,
       updatedAt: now,
     });
   }
 
   if (project.resources && project.resources.selections.length > 0) {
-    const supNames = project.resources.selections.slice(0, 4).map((s) => s.primary.name);
+    const prevSups = Array.isArray(map.get("preferred_suppliers")?.value)
+      ? (map.get("preferred_suppliers")!.value as string[])
+      : [];
+    const curSups = project.resources.selections.map((s) => s.primary.alias || s.primary.name);
+    const mergedSups = Array.from(new Set([...curSups, ...prevSups])).slice(0, 10);
     map.set("preferred_suppliers", {
       id: "mem_long_suppliers",
       scope: "long",
       key: "preferred_suppliers",
-      label: "历史优选签约供应商",
-      value: supNames,
+      label: "历史已选用合作供应商",
+      value: mergedSups,
+      sourceProjectId: project.id,
+      sourceProjectName: project.name,
+      updatedAt: now,
+    });
+  }
+
+  const school = (project.form.schoolName || "").trim();
+  if (school) {
+    const schoolKey = `school_pref_${school.replace(/\s+/g, "").slice(0, 24)}`;
+    map.set(schoolKey, {
+      id: `mem_long_${schoolKey}`,
+      scope: "long",
+      key: schoolKey,
+      label: `校方历史档案：${school}`,
+      value: {
+        学段年级: project.form.grades.join("、") || "待定",
+        常用路线: `${project.form.departure || "-"} → ${dest || "-"}（${project.form.days || 1}天）`,
+        课程偏好: project.form.courseTheme || "未选",
+        老师免餐免票: `餐${project.form.teacherFreeMeal ? "免" : "计"} / 票${project.form.teacherFreeTicket ? "免" : "计"} / 车${project.form.teacherFreeTransport ? "免" : "计"}`,
+      },
+      sourceProjectId: project.id,
+      sourceProjectName: project.name,
       updatedAt: now,
     });
   }

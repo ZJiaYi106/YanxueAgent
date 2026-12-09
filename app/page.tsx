@@ -29,12 +29,16 @@ const RagKnowledgeShowcaseModal = dynamic(
   () => import("@/components/rag/RagKnowledgeShowcaseModal").then((m) => m.RagKnowledgeShowcaseModal),
   { ssr: false }
 );
+const DigitalStudioModal = dynamic(
+  () => import("@/components/studio/DigitalStudioModal").then((m) => m.DigitalStudioModal),
+  { ssr: false }
+);
 import { useProjectStore } from "@/lib/store/projectStore";
 import { PROPOSAL_SECTIONS } from "@/lib/agent/prompts";
 import { buildEmptyProposalSections, combineSectionsMarkdown } from "@/lib/agent/generator";
 import { computeBudgetSheet } from "@/lib/agent/tools/calcBudget";
 import { generateId } from "@/lib/utils";
-import { IntakeForm, StepId, StudyDocument } from "@/types/project";
+import { StepId, StudyDocument } from "@/types/project";
 import {
   WorkBuddyArtifact,
   WorkBuddyDispatchTarget,
@@ -44,6 +48,7 @@ import {
 import { artifactBelongsToProject } from "@/lib/workbuddy/artifactMatch";
 import { getPageLayoutSpec } from "@/lib/export/pageLayout";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
+import { PaperShaderCanvas } from "@/components/ui/paper-shader-canvas";
 import type { ExportApiFormat } from "@/app/api/export/route";
 
 export default function HomePage() {
@@ -52,6 +57,7 @@ export default function HomePage() {
   const [chatWidth, setChatWidth] = useState(376);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [ragShowcaseOpen, setRagShowcaseOpen] = useState(false);
+  const [digitalStudioOpen, setDigitalStudioOpen] = useState(false);
   const [workBuddyOpen, setWorkBuddyOpen] = useState(false);
   const [workBuddyModalTab, setWorkBuddyModalTab] = useState<"dispatch" | "enterprise" | "mcp">("dispatch");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -72,6 +78,10 @@ export default function HomePage() {
   const [loadingResources, setLoadingResources] = useState(false);
   const [generatingSectionKey, setGeneratingSectionKey] = useState<string | null>(null);
   const [loadingHandbook, setLoadingHandbook] = useState<"student" | "teacher" | "both" | null>(null);
+  const [handbookError, setHandbookError] = useState<{
+    version: "student" | "teacher";
+    message: string;
+  } | null>(null);
   const [loadingReview, setLoadingReview] = useState(false);
   const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
   const [exportingFormat, setExportingFormat] = useState<string | null>(null);
@@ -137,13 +147,74 @@ export default function HomePage() {
   const appendReasoningTrace = useProjectStore((s) => s.appendReasoningTrace);
   const appendToolLogs = useProjectStore((s) => s.appendToolLogs);
   const appendReflectionLog = useProjectStore((s) => s.appendReflectionLog);
+  const updateSettings = useProjectStore((s) => s.updateSettings);
+  const setLongTermMemories = useProjectStore((s) => s.setLongTermMemories);
 
   useEffect(() => {
     setMounted(true);
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setChatCollapsed(true);
     }
-  }, []);
+    // 启动时从服务端同步统一机构档案与可溯源长期记忆（跨浏览器/团队共享）
+    let cancelled = false;
+    fetch("/api/settings/org")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.profile) return;
+        const p = data.profile;
+        const patch: Record<string, unknown> = {};
+        if (typeof p.orgName === "string" && p.orgName) patch.orgName = p.orgName;
+        if (typeof p.orgLogo === "string" && p.orgLogo) patch.orgLogo = p.orgLogo;
+        if (typeof p.orgQualification === "string" && p.orgQualification) patch.orgQualification = p.orgQualification;
+        if (typeof p.orgStyle === "string" && p.orgStyle) patch.orgStyle = p.orgStyle;
+        if (typeof p.contactPhone === "string" && p.contactPhone) patch.contactPhone = p.contactPhone;
+        if (typeof p.primaryRatio === "number" && p.primaryRatio > 0) patch.primaryRatio = p.primaryRatio;
+        if (typeof p.middleRatio === "number" && p.middleRatio > 0) patch.middleRatio = p.middleRatio;
+        if (typeof p.maxDailyHoursPrimary === "number" && p.maxDailyHoursPrimary > 0) {
+          patch.maxDailyHoursPrimary = p.maxDailyHoursPrimary;
+        }
+        if (typeof p.maxDailyHoursMiddle === "number" && p.maxDailyHoursMiddle > 0) {
+          patch.maxDailyHoursMiddle = p.maxDailyHoursMiddle;
+        }
+        if (Object.keys(patch).length > 0) {
+          updateSettings(patch);
+        }
+      })
+      .catch(() => {});
+
+    fetch("/api/memory/long-term")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data?.memories)) return;
+        setLongTermMemories(data.memories);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [updateSettings, setLongTermMemories]);
+
+  const syncProjectToServerMemory = useCallback(
+    async (projectToSync: ReturnType<typeof useProjectStore.getState>["projects"][number]) => {
+      try {
+        const res = await fetch("/api/memory/long-term", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project: projectToSync }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.memories)) {
+            setLongTermMemories(data.memories);
+          }
+        }
+      } catch {
+        // 服务端同步失败不阻塞本地流程
+      }
+    },
+    [setLongTermMemories]
+  );
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -434,96 +505,6 @@ export default function HomePage() {
     ? "正在执行 Reflection 五维硬规则与专家软审查质检..."
     : null;
 
-  // 快速样板填充
-  const handleFillDemo = (city: "bj" | "xa" | "hz") => {
-    const start = new Date();
-    start.setDate(start.getDate() + 15);
-    if (start.getDay() === 1) start.setDate(start.getDate() + 1);
-    const startStr = start.toISOString().slice(0, 10);
-
-    const presets: Record<"bj" | "xa" | "hz", Partial<IntakeForm>> = {
-      bj: (() => {
-        const end = new Date(start);
-        end.setDate(end.getDate() + 2);
-        return {
-          schoolName: "天津市实验中学",
-          grades: ["初二"],
-          studentCount: 180,
-          teacherCount: 12,
-          departure: "天津",
-          destination: "北京",
-          startDate: startStr,
-          endDate: end.toISOString().slice(0, 10),
-          days: 3,
-          courseTheme: "科技创新",
-          budgetType: "per_person",
-          budgetAmount: 1580,
-          teacherFreeMeal: true,
-          teacherFreeTicket: true,
-          teacherFreeTransport: true,
-          accommodation: "封闭式研学营地酒店双人标间",
-          transport: "国宾51座旅游大巴全程保障",
-          dietaryNeeds: "含4名清真饮食学生",
-          contactPerson: "王主任 13800138088",
-        };
-      })(),
-      xa: (() => {
-        const end = new Date(start);
-        end.setDate(end.getDate() + 3);
-        return {
-          schoolName: "北京市海淀外国语实验学校",
-          grades: ["初一", "初二"],
-          studentCount: 210,
-          teacherCount: 14,
-          departure: "北京",
-          destination: "西安",
-          startDate: startStr,
-          endDate: end.toISOString().slice(0, 10),
-          days: 4,
-          courseTheme: "传统文化",
-          budgetType: "per_person",
-          budgetAmount: 1980,
-          teacherFreeMeal: true,
-          teacherFreeTicket: true,
-          teacherFreeTransport: false,
-          accommodation: "曲江文博研学封闭营地酒店",
-          transport: "高铁二等座往返 + 当地陕旅国宾大巴",
-          dietaryNeeds: "少辣营养团餐，含6名清真餐学生",
-          contactPerson: "李老师 13910086699",
-        };
-      })(),
-      hz: (() => {
-        const end = new Date(start);
-        end.setDate(end.getDate() + 2);
-        return {
-          schoolName: "上海市徐汇实验小学",
-          grades: ["小学五年级", "小学六年级"],
-          studentCount: 150,
-          teacherCount: 12,
-          departure: "上海",
-          destination: "杭州",
-          startDate: startStr,
-          endDate: end.toISOString().slice(0, 10),
-          days: 3,
-          courseTheme: "自然生态",
-          budgetType: "per_person",
-          budgetAmount: 1480,
-          teacherFreeMeal: true,
-          teacherFreeTicket: true,
-          teacherFreeTransport: true,
-          accommodation: "近西溪湿地研学交流中心酒店",
-          transport: "杭旅国宾大巴直达",
-          dietaryNeeds: "2名海鲜过敏学生单独配餐",
-          contactPerson: "张主任 13601992233",
-        };
-      })(),
-    };
-
-    const chosen = presets[city];
-    updateForm(chosen, { silentDownstream: true });
-    showToast(`已载入「${chosen.schoolName}赴${chosen.destination}」样板需求`);
-  };
-
   // Step 2: 智能规划
   const handleStartPlan = async () => {
     setCurrentStep(2);
@@ -600,10 +581,11 @@ export default function HomePage() {
       if (data.toolLogs) appendToolLogs(data.toolLogs);
       if (data.reflectionLog) appendReflectionLog(data.reflectionLog);
 
+      const loadedSupplierCount = typeof data.supplierCount === "number" ? data.supplierCount : null;
       appendMessage({
         id: generateId("msg"),
         role: "assistant",
-        content: `已按类别加载全部 24 家真实合作供应商并就绪项目预算表（**默认不代选**）。请直接在右侧对应分类中勾选本项目需要的供应商，勾选后会立即列出该供应商的开户行、银行账号、税号等完整详细信息；也可以不勾选直接生成《研学方案》。`,
+        content: `已按类别加载${loadedSupplierCount !== null ? `全部 ${loadedSupplierCount} 家` : ""}真实合作供应商并就绪项目预算表（**默认不代选**）。请直接在右侧对应分类中勾选本项目需要的供应商，勾选后会立即列出该供应商的开户行、银行账号、税号等完整详细信息；也可以不勾选直接生成《研学方案》。`,
         createdAt: new Date().toISOString(),
         step: 3,
         actionButtons: [
@@ -622,15 +604,19 @@ export default function HomePage() {
     showToast("系统不自动伪造降价单价，请在预算表中直接修改实际询价单价");
   };
 
-  // Step 4: 按章节流式生成方案
-  const handleGenerateProposal = async (onlyAffected = false) => {
+  // Step 4: 按章节生成方案（支持全量、受影响更新、断点续生 "resume" 与单章重试）
+  const handleGenerateProposal = async (mode: boolean | "resume" | { singleKey: string } = false) => {
     setCurrentStep(4);
     updateStepStatus(4, "doing");
 
     const cur = useProjectStore.getState().getCurrentProject();
     const docTitle = `${cur.name}实施方案`;
 
-    if (!onlyAffected || !cur.proposal) {
+    const isResume = mode === "resume";
+    const singleKey = typeof mode === "object" && mode !== null ? mode.singleKey : null;
+    const onlyAffected = mode === true;
+
+    if ((!onlyAffected && !isResume && !singleKey) || !cur.proposal) {
       const emptySecs = buildEmptyProposalSections();
       setProposal({
         title: docTitle,
@@ -642,29 +628,72 @@ export default function HomePage() {
       });
     }
 
-    const keysToRun =
-      onlyAffected && cur.proposal?.affectedSectionKeys?.length
-        ? cur.proposal.affectedSectionKeys
-        : PROPOSAL_SECTIONS.map((s) => s.key);
+    const latestAfterInit = useProjectStore.getState().getCurrentProject();
+    let keysToRun: string[];
+    if (singleKey) {
+      keysToRun = [singleKey];
+    } else if (isResume && latestAfterInit.proposal) {
+      keysToRun = latestAfterInit.proposal.sections
+        .filter((s) => s.status === "error" || s.status === "stale" || !s.content.trim())
+        .map((s) => s.key);
+    } else if (onlyAffected && latestAfterInit.proposal?.affectedSectionKeys?.length) {
+      keysToRun = latestAfterInit.proposal.affectedSectionKeys;
+    } else {
+      keysToRun = PROPOSAL_SECTIONS.map((s) => s.key);
+    }
+
+    if (keysToRun.length === 0) {
+      showToast("全部章节均已生成完成，无需续生");
+      return;
+    }
+
+    let failedSecTitle: string | null = null;
+    let failedMsg: string | null = null;
 
     try {
       for (const secKey of keysToRun) {
         setGeneratingSectionKey(secKey);
+        updateProposalSection(secKey, "", "generating");
         const latestProj = useProjectStore.getState().getCurrentProject();
-        const res = await fetch("/api/agent/step", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            stepAction: "generate_proposal_section",
-            project: latestProj,
-            settings,
-            payload: { sectionKey: secKey },
-          }),
-        });
-        const data = await res.json();
-        if (res.ok && data.content) {
+        try {
+          const res = await fetch("/api/agent/step", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              stepAction: "generate_proposal_section",
+              project: latestProj,
+              settings,
+              payload: { sectionKey: secKey },
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.content) {
+            throw new Error(data.error || `章节（${secKey}）生成失败`);
+          }
           updateProposalSection(secKey, data.content, "done");
+        } catch (secErr: unknown) {
+          const errStr = secErr instanceof Error ? secErr.message : "章节生成失败";
+          const secMeta = PROPOSAL_SECTIONS.find((s) => s.key === secKey);
+          failedSecTitle = secMeta?.title || secKey;
+          failedMsg = errStr;
+          updateProposalSection(secKey, "", "error", errStr);
+          break;
         }
+      }
+
+      if (failedMsg) {
+        showToast(`「${failedSecTitle}」生成中断：${failedMsg}`);
+        appendMessage({
+          id: generateId("msg"),
+          role: "assistant",
+          content: `生成至 **「${failedSecTitle}」** 时模型调用中断（${failedMsg}）。已完成章节均已完整保留，点击下方按钮可从断点继续生成。`,
+          createdAt: new Date().toISOString(),
+          step: 4,
+          actionButtons: [
+            { id: generateId("b_res"), label: "从中断处继续生成", action: "resume_step4_proposal", variant: "primary" },
+          ],
+        });
+        return;
       }
 
       const afterProj = useProjectStore.getState().getCurrentProject();
@@ -683,18 +712,24 @@ export default function HomePage() {
         if (rd.reflectionLog) appendReflectionLog(rd.reflectionLog);
       }
 
+      const doneCount = afterProj.proposal?.sections.filter((s) => s.content.trim().length > 0).length || 0;
+      const totalCount = afterProj.proposal?.sections.length || PROPOSAL_SECTIONS.length;
       appendMessage({
         id: generateId("msg"),
         role: "assistant",
-        content: `**《${docTitle}》** 全部 11 章已生成在上方画布！**是否同时生成《研学手册》？**`,
+        content: singleKey
+          ? `已完成单章重试（当前进度 ${doneCount}/${totalCount} 章）。`
+          : `**《${docTitle}》** 全部 ${doneCount} 章已生成在画布！**是否同时生成《研学手册》？**`,
         createdAt: new Date().toISOString(),
         step: 4,
-        actionButtons: [
-          { id: generateId("hb1"), label: "两者都要（学生+教师版）", action: "gen_handbook_both", variant: "primary" },
-          { id: generateId("hb2"), label: "仅学生版", action: "gen_handbook_student", variant: "outline" },
-          { id: generateId("hb3"), label: "仅教师带队版", action: "gen_handbook_teacher", variant: "outline" },
-          { id: generateId("hb4"), label: "直接质检导出", action: "goto_step6", variant: "outline" },
-        ],
+        actionButtons: singleKey
+          ? undefined
+          : [
+              { id: generateId("hb1"), label: "两者都要（学生+教师版）", action: "gen_handbook_both", variant: "primary" },
+              { id: generateId("hb2"), label: "仅学生版", action: "gen_handbook_student", variant: "outline" },
+              { id: generateId("hb3"), label: "仅教师带队版", action: "gen_handbook_teacher", variant: "outline" },
+              { id: generateId("hb4"), label: "直接质检导出", action: "goto_step6", variant: "outline" },
+            ],
       });
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "方案生成异常");
@@ -722,17 +757,20 @@ export default function HomePage() {
       }),
     });
     const data = await res.json();
-    if (res.ok && data.content) {
-      updateProposalSection(sectionKey, data.content, "done");
-      showToast(`已完成「${sectionTitle}」更新`);
+    if (!res.ok || !data.content) {
+      showToast(data.error || `「${sectionTitle}」精修失败`);
+      return;
     }
+    updateProposalSection(sectionKey, data.content, "done");
+    showToast(`已完成「${sectionTitle}」更新`);
   };
 
-  // Step 5: 生成手册
+  // Step 5: 生成手册（支持单版失败保留已成功版本与单独重试）
   const handleGenerateHandbook = async (mode: "student" | "teacher" | "both") => {
     setCurrentStep(5);
     updateStepStatus(5, "doing");
     setLoadingHandbook(mode);
+    setHandbookError(null);
 
     try {
       const versions: Array<"student" | "teacher"> = mode === "both" ? ["student", "teacher"] : [mode];
@@ -750,9 +788,12 @@ export default function HomePage() {
           }),
         });
         const data = await res.json();
-        if (res.ok && data.doc) {
-          setHandbook(ver, data.doc as StudyDocument, mode);
+        if (!res.ok || !data.doc) {
+          const errMsg = data.error || `《研学手册（${ver === "student" ? "学生版" : "教师带队版"}）》生成失败`;
+          setHandbookError({ version: ver, message: errMsg });
+          throw new Error(errMsg);
         }
+        setHandbook(ver, data.doc as StudyDocument, mode);
       }
 
       appendMessage({
@@ -799,6 +840,11 @@ export default function HomePage() {
 
       setReview(data.review);
       if (data.reflectionLog) appendReflectionLog(data.reflectionLog);
+      // 真实项目质检通过时自动沉淀可溯源业务记忆到服务端
+      if (data.review?.passed) {
+        const passedProj = useProjectStore.getState().getCurrentProject();
+        void syncProjectToServerMemory(passedProj);
+      }
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "质检执行异常");
     } finally {
@@ -999,15 +1045,15 @@ export default function HomePage() {
 </head>
 <body>
   <div class="cover">
-    <div class="org">${settings.orgName}</div>
+    ${settings.orgName?.trim() ? `<div class="org">${settings.orgName.trim()}</div>` : ""}
     <div class="title">${doc.title}</div>
     <div class="meta">主办学校：${latestProj.form.schoolName || "-"}（${latestProj.form.grades.join("、")}）</div>
     <div class="meta">师生规模：学生 ${latestProj.form.studentCount} 人 + 带队教师 ${latestProj.form.teacherCount} 人</div>
     <div class="meta">研学路线：${latestProj.form.departure} → ${latestProj.form.destination}（${latestProj.form.startDate} 至 ${latestProj.form.endDate}）</div>
-    <div class="meta" style="margin-top:48px;font-size:12px;color:#64748b;">资质备案：${settings.orgQualification}</div>
+    ${settings.orgQualification?.trim() ? `<div class="meta" style="margin-top:48px;font-size:12px;color:#64748b;">资质备案：${settings.orgQualification.trim()}</div>` : ""}
   </div>
   <div class="header-bar">
-    <span>${settings.orgName}</span>
+    <span>${settings.orgName?.trim() || ""}</span>
     <span>${latestProj.name}</span>
   </div>
   ${htmlBody}
@@ -1019,7 +1065,9 @@ export default function HomePage() {
 
   const handleArchiveProject = () => {
     archiveCurrentProject();
-    showToast("项目已归档，常用目的地与供应商偏好已沉淀至长期记忆！");
+    const archivedProj = useProjectStore.getState().getCurrentProject();
+    void syncProjectToServerMemory(archivedProj);
+    showToast("项目已归档，真实业务偏好已沉淀至服务端可溯源长期记忆！");
   };
 
   const handleWorkBuddyFocusConsumed = useCallback((nonce: string) => {
@@ -1028,15 +1076,6 @@ export default function HomePage() {
 
   const handleChatActionTrigger = (action: string, payload?: Record<string, unknown>) => {
     switch (action) {
-      case "fill_demo_bj":
-        handleFillDemo("bj");
-        break;
-      case "fill_demo_xa":
-        handleFillDemo("xa");
-        break;
-      case "fill_demo_hz":
-        handleFillDemo("hz");
-        break;
       case "start_step2_plan":
         handleStartPlan();
         break;
@@ -1048,6 +1087,9 @@ export default function HomePage() {
         break;
       case "generate_step4_proposal":
         handleGenerateProposal(false);
+        break;
+      case "resume_step4_proposal":
+        handleGenerateProposal("resume");
         break;
       case "dispatch_proposal_workbuddy":
         setCurrentStep(4);
@@ -1153,14 +1195,27 @@ export default function HomePage() {
     loadingReview;
 
   return (
-    <div className="liquid-sky-world h-screen flex flex-col overflow-hidden bg-white">
-      {/* 1. 悬浮液态玻璃顶栏 + 正上方六步工作流液态胶囊 Dock */}
+    <div className="liquid-sky-world h-screen flex flex-col overflow-hidden">
+      {/* 顶部 Paper Shaders 暖调宣纸微光穹顶（向上承托顶栏与六步 Dock，向下柔和融入宣纸背景） */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 h-[270px] z-0 opacity-75"
+        style={{
+          maskImage: "linear-gradient(to bottom, black 22%, rgba(0,0,0,0.45) 62%, transparent 100%)",
+          WebkitMaskImage: "linear-gradient(to bottom, black 22%, rgba(0,0,0,0.45) 62%, transparent 100%)",
+        }}
+      >
+        <PaperShaderCanvas preset="editorial" speed={0.34} grain={0.022} />
+      </div>
+
+      {/* 1. 悬浮磨砂暖白顶栏 + 正上方六步工作流凹槽胶囊 Dock */}
       <div className="relative z-30 shrink-0">
         <TopHeader
           onSelectStep={handleSelectStep}
           onNewProject={handleNewProject}
           onOpenHistory={handleOpenHistory}
           onOpenRagKnowledge={handleOpenRagKnowledge}
+          onOpenDigitalStudio={() => setDigitalStudioOpen(true)}
           onOpenWorkBuddy={handleOpenWorkBuddyDispatch}
           onOpenSettings={handleOpenSettings}
           chatCollapsed={chatCollapsed}
@@ -1195,7 +1250,6 @@ export default function HomePage() {
             <div className={renderedStep === 1 ? "block animate-step-enter" : "hidden"}>
               <Step1Form
                 onStartPlan={handleStartPlan}
-                onFillDemo={handleFillDemo}
                 loadingPlan={loadingPlan}
               />
             </div>
@@ -1254,6 +1308,8 @@ export default function HomePage() {
               onRemoveWorkBuddyArtifact={handleRemoveWorkBuddyArtifact}
               onGenerateFullProposal={() => handleGenerateProposal(false)}
               onUpdateAffectedSections={() => handleGenerateProposal(true)}
+              onResumeProposal={() => handleGenerateProposal("resume")}
+              onRetryProposalSection={(secKey) => handleGenerateProposal({ singleKey: secKey })}
               onRefineSection={handleRefineSection}
               onExportProposal={(fmt) => {
                 if (fmt === "pdf") handlePrintPdf("proposal");
@@ -1270,6 +1326,7 @@ export default function HomePage() {
             <div className={renderedStep === 5 ? "block animate-step-enter" : "hidden"}>
               <Step5Handbook
               loadingVersion={loadingHandbook}
+              generationError={handbookError}
               exportingFormat={exportingFormat}
               workBuddyArtifacts={projectArtifacts.filter(
                 (a) => a.target === "handbook_student" || a.target === "handbook_teacher"
@@ -1375,6 +1432,17 @@ export default function HomePage() {
         <RagKnowledgeShowcaseModal
           open={ragShowcaseOpen}
           onClose={() => setRagShowcaseOpen(false)}
+        />
+      )}
+
+      {digitalStudioOpen && (
+        <DigitalStudioModal
+          open={digitalStudioOpen}
+          onClose={() => setDigitalStudioOpen(false)}
+          workBuddyCount={projectArtifacts.length}
+          workBuddyActiveJobs={workBuddyActiveJobs}
+          isBusy={isAnyBusy}
+          onJumpToStep={handleSelectStep}
         />
       )}
 

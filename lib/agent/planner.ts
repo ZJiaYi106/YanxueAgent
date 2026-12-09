@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChatMessage, IntakeForm, PlanChecklist, Project, StepId, StepStatus } from "@/types/project";
 import { PlannerLLMOutputSchema } from "@/types/schemas";
-import { calcDaysBetween, generateId } from "@/lib/utils";
+import { generateId } from "@/lib/utils";
 import { PLANNER_PROMPT, renderPrompt, SYSTEM_PROMPT } from "./prompts";
 import { callLLMJson, LLMRuntimeConfig, resolveLLMConfig } from "./llm";
 
@@ -83,234 +83,6 @@ export function buildPlannerTaskTree(project: Project): PlannerTaskTreeNode[] {
   ];
 }
 
-function buildMockPlanChecklist(form: IntakeForm): PlanChecklist {
-  const days = Math.max(1, form.days || calcDaysBetween(form.startDate, form.endDate) || 3);
-  const dest = form.destination || "北京";
-  const theme = form.courseTheme === "其它" ? form.customTheme || "综合实践" : form.courseTheme || "科技创新";
-  const gradeStr = form.grades.join("、") || "初中";
-  const isPrimary = gradeStr.includes("小学");
-  const totalPeople = (form.studentCount || 120) + (form.teacherCount || 10);
-  const busCount = Math.max(1, Math.ceil(totalPeople / 48));
-
-  const spots: Array<{ spot: string; sub: string[]; link: string; act: string }> = [
-    {
-      spot: `${dest}${theme}主题展馆（具体场馆待确认）`,
-      sub: ["科学", "物理", "综合实践"],
-      link: "义务教育新课标跨学科主题学习：情境感知与科学/人文实证探究",
-      act: `围绕${theme}主线开展主题展区导览观察与小组记录探究`,
-    },
-    {
-      spot: `${dest}${theme}动手实践教室（具体场地待确认）`,
-      sub: ["科学", "信息科技", "劳动"],
-      link: "综合实践活动课程指导纲要：考察探究与设计制作",
-      act: `分组完成${theme}动手实践/制作任务与现场数据记录`,
-    },
-    {
-      spot: `${dest}研学主题报告厅/交流场地（待确认）`,
-      sub: ["语文", "综合实践", "生涯规划"],
-      link: "核心素养导向：科学视野拓展与团队表达分享",
-      act: "开展专题讲座互动、小组复盘分享与结营展示交流",
-    },
-  ];
-
-  const startBase = form.startDate ? new Date(form.startDate) : new Date();
-  const itinerary = Array.from({ length: days }).map((_, idx) => {
-    const d = new Date(startBase);
-    d.setDate(d.getDate() + idx);
-    const dateStr = d.toISOString().slice(0, 10);
-    const dayNum = idx + 1;
-    const spotA = spots[idx % spots.length];
-    const spotB = spots[(idx + 1) % spots.length];
-
-    if (dayNum === 1) {
-      return {
-        id: generateId("iti"),
-        checked: true,
-        day: 1,
-        date: dateStr,
-        theme: `启程奔赴${dest}·开营立项与初探${spotA.spot}`,
-        morning: `从${form.departure || "学校"}集合安全点名出发（${form.transport || "高铁/国宾大巴"}），途中开展行前破冰与安全微课堂，抵达后营养午餐`,
-        afternoon: `举行庄严开营授旗仪式 → 走进【${spotA.spot}】${spotA.act}`,
-        evening: "入住封闭管理研学营地酒店，召开Day1小组复盘会，填写研学手册探究记录（21:30准时查寝熄灯）",
-      };
-    }
-    if (dayNum === days) {
-      return {
-        id: generateId("iti"),
-        checked: true,
-        day: dayNum,
-        date: dateStr,
-        theme: `收官课题答辩·成果展演与平安返程`,
-        morning: `前往【${spotA.spot}】完成收官主题探究，随后举行结营成果汇报答辩会，颁发优秀研学营员与小组证书`,
-        afternoon: `享用结营营养餐，清点人数与行李，乘${form.transport || "专车/高铁"}平安返回${form.departure || "学校"}，完成家长交接签字`,
-        evening: null,
-      };
-    }
-    return {
-      id: generateId("iti"),
-      checked: true,
-      day: dayNum,
-      date: dateStr,
-      theme: `深度探究·${spotA.spot}与${spotB.spot}跨学科实践`,
-      morning: `前往【${spotA.spot}】开展沉浸式课程：${spotA.act}（有效研学时长3h）`,
-      afternoon: `午休后前往【${spotB.spot}】开展分组实操：${spotB.act}（有效研学时长${isPrimary ? "2.5h" : "3.5h"}）`,
-      evening: "主题研学工作坊：各小组整理实验测量数据与照片素材，打磨结营展示海报/PPT",
-    };
-  });
-
-  const courseModules = spots.slice(0, Math.min(4, Math.max(2, days + 1))).map((sp, i) => ({
-    id: generateId("mod"),
-    checked: true,
-    name: `模块${i + 1}：《${sp.spot}·${theme}探究课》`,
-    subjects: sp.sub,
-    curriculumLink: sp.link,
-    durationMin: isPrimary ? 120 : 150,
-    format: i % 2 === 0 ? "专家导学 + 小组实地测量探究" : "沉浸式工坊实操 + 课题汇报展示",
-    output: i % 2 === 0 ? "《实地观测数据任务单》与思维导图" : "手作实物作品 + 小组研究微报告",
-  }));
-
-  return {
-    summary: {
-      title: `${form.schoolName || "示范学校"}赴${dest}「${theme}」${days}天${Math.max(0, days - 1)}晚研学实践规划`,
-      positioning: `面向${gradeStr}学生（${form.studentCount}生+${form.teacherCount}师），以「${theme}」为核心主线，融合场馆实证探究、动手实验工作坊与团队课题汇报，实现“研有所思、学有所获、旅有所感、行有所成”。`,
-      days,
-    },
-    objectives: [
-      {
-        id: generateId("obj"),
-        checked: true,
-        dimension: "知识与技能",
-        content: `深入理解${dest}代表性场馆背后的${theme}核心原理与历史文化脉络，掌握跨学科观察测量、史料实证与结构化信息整理方法。`,
-      },
-      {
-        id: generateId("obj"),
-        checked: true,
-        dimension: "过程与方法",
-        content: `以${isPrimary ? "6-8人合作体验小组" : "PBL微课题研究小组"}为单位，经历“提出问题—实地采集—实验验证—结营答辩”完整探究闭环，每日有效研学时长严格控制在${isPrimary ? "6小时" : "7小时"}以内。`,
-      },
-      {
-        id: generateId("obj"),
-        checked: true,
-        dimension: "情感态度价值观",
-        content: `增强文化自信、科学精神与家国情怀，在集体食宿行中锤炼规则意识、安全自律意识与团队协作责任感。`,
-      },
-    ],
-    itinerary,
-    courseModules,
-    resourceNeeds: [
-      {
-        id: generateId("res"),
-        checked: true,
-        category: "基地景点",
-        requirement: `${dest}国家级/省级研学实践基地（具备${totalPeople}人同时接待能力及独立授课空间）`,
-        quantity: `${Math.min(days + 1, 4)} 处核心基地`,
-        priority: "必需",
-      },
-      {
-        id: generateId("res"),
-        checked: true,
-        category: "住宿",
-        requirement: days > 1 ? `${form.accommodation || "封闭管理研学营地/准四星标准双人间"}，避开一楼及顶楼，配窗户限位锁` : "当日往返无需住宿",
-        quantity: days > 1 ? `约 ${Math.ceil(totalPeople / 2)} 间 × ${days - 1} 晚` : "0 间",
-        priority: days > 1 ? "必需" : "建议",
-      },
-      {
-        id: generateId("res"),
-        checked: true,
-        category: "交通",
-        requirement: `省际/市际合规营运51座大巴（5年内新车、全座安全带报警、承运人责任险≥100万/座）${form.transport ? `，偏好：${form.transport}` : ""}`,
-        quantity: `${busCount} 辆 × ${days} 天`,
-        priority: "必需",
-      },
-      {
-        id: generateId("res"),
-        checked: true,
-        category: "餐饮",
-        requirement: `食品安全A级阳光厨房学生营养团餐（留样48h，禁冷荤四季豆${form.dietaryNeeds ? `，落实：${form.dietaryNeeds}` : ""}）`,
-        quantity: `${totalPeople} 人 × ${days * 2 - 1} 正餐`,
-        priority: "必需",
-      },
-      {
-        id: generateId("res"),
-        checked: true,
-        category: "讲师导师",
-        requirement: "人社部持证研学旅行指导师（主训导师1名 + 每车1名持红十字急救证随团导师）",
-        quantity: `${busCount + 1} 名 × ${days} 天`,
-        priority: "必需",
-      },
-      {
-        id: generateId("res"),
-        checked: true,
-        category: "保险",
-        requirement: "旅行社责任险 + 中小学生研学专项意外险（保额≥50万/人，含急性病与医疗0免赔）",
-        quantity: `${totalPeople} 份 × ${days} 天`,
-        priority: "必需",
-      },
-      {
-        id: generateId("res"),
-        checked: true,
-        category: "物料",
-        requirement: "全彩分学段《研学手册》、高辨识度分队帽/马甲、胸牌、营旗及随队AED医疗急救箱",
-        quantity: `${totalPeople} 套`,
-        priority: "建议",
-      },
-    ],
-    risks: [
-      {
-        id: generateId("rsk"),
-        checked: true,
-        type: "交通安全与行车管控",
-        description: `团队共 ${totalPeople} 人分乘 ${busCount} 辆车，上下车清点及高速通行存在分散与追尾风险`,
-        mitigation: "实行“车长+带队教师+研学导师”双人三次点名制，连续行车不超2小时，全员系安全带，22:00后严禁行车。",
-        level: "高",
-      },
-      {
-        id: generateId("rsk"),
-        checked: true,
-        type: "场馆人流与走失风险",
-        description: `${dest}核心文博场馆客流密集，个别学生可能因拍照或如厕掉队`,
-        mitigation: "统一穿戴亮色研学马甲/棒球帽及应急联系胸卡，每10-15名学生编为1组绑定1名导师，如厕实行结伴等待制。",
-        level: "高",
-      },
-      {
-        id: generateId("rsk"),
-        checked: true,
-        type: "食品安全与特殊体质照护",
-        description: `异地水土差异及${form.dietaryNeeds || "潜在食物过敏/清真忌口"}、${form.specialStudents || "晕车发热等突发身体不适"}`,
-        mitigation: "行前收集全员健康筛查与过敏回执表，餐厅每餐留样125g冷藏48h，锁定各基地15分钟车程内三甲医院绿色通道。",
-        level: "中",
-      },
-      {
-        id: generateId("rsk"),
-        checked: true,
-        type: "天气突变与场馆闭馆",
-        description: `${form.startDate || "出行期"}如遇强降雨、高温预警或周一博物馆例行闭馆将影响户外环节`,
-        mitigation: "建立室内外A/B双备份场地预案（室内科技工坊替代户外考察），提前10天锁定场馆团队预约号。",
-        level: "中",
-      },
-    ],
-    pendingQuestions: [
-      {
-        id: generateId("pq"),
-        checked: false,
-        question: `大交通方式确认：从${form.departure || "出发地"}前往${dest}是否需要代订往返高铁二等座团体票，还是全程旅游大巴直达？`,
-      },
-      {
-        id: generateId("pq"),
-        checked: false,
-        question: "开营/结营仪式是否邀请校领导致辞，是否需要定制专属校徽营旗与结营纪实跟拍视频？",
-      },
-      {
-        id: generateId("pq"),
-        checked: false,
-        question: form.dietaryNeeds
-          ? `已记录餐饮特殊要求「${form.dietaryNeeds}」，请确认具体涉及学生人数以便单独排桌。`
-          : "班级中是否有清真饮食、严重食物过敏或需特殊照顾的特异体质学生名单？",
-      },
-    ],
-  };
-}
-
 export async function generatePlanChecklist(params: {
   form: IntakeForm;
   kbSnippets: string;
@@ -319,49 +91,51 @@ export async function generatePlanChecklist(params: {
   config?: LLMRuntimeConfig;
 }): Promise<PlanChecklist> {
   const resolved = resolveLLMConfig(params.config);
-  if (resolved.enabled) {
-    try {
-      const directiveBlock =
-        params.userDirectives && params.userDirectives.length > 0
-          ? `\n\n## 用户在对话框中明确下达的最高优先级要求（必须 100% 严格照做，严禁擅自改动用户指定的时间与活动！）\n${params.userDirectives
-              .map((d, i) => `${i + 1}. ${d}`)
-              .join("\n")}`
-          : "";
-      const prompt =
-        renderPrompt(PLANNER_PROMPT, {
-          form_json: JSON.stringify(params.form, null, 2),
-          kb_snippets: params.kbSnippets,
-          long_term_memory: params.longTermMemory,
-        }) + directiveBlock;
-      const sys = renderPrompt(SYSTEM_PROMPT, {
-        project_state: "planning",
-        current_step: "Step 2 智能规划",
-        working_memory: JSON.stringify(params.form),
-        long_term_memory: params.longTermMemory || "无",
-      });
-      const llmPlan = await callLLMJson({
-        prompt,
-        system: sys,
-        schema: PlannerLLMOutputSchema,
-        config: params.config,
-        maxTokens: 6144,
-      });
-
-      return {
-        summary: llmPlan.summary,
-        objectives: llmPlan.objectives.map((o) => ({ id: generateId("obj"), checked: true, ...o })),
-        itinerary: llmPlan.itinerary.map((it) => ({ id: generateId("iti"), checked: true, ...it })),
-        courseModules: llmPlan.courseModules.map((m) => ({ id: generateId("mod"), checked: true, ...m })),
-        resourceNeeds: llmPlan.resourceNeeds.map((r) => ({ id: generateId("res"), checked: true, ...r })),
-        risks: llmPlan.risks.map((rk) => ({ id: generateId("rsk"), checked: true, ...rk })),
-        pendingQuestions: llmPlan.pendingQuestions.map((q) => ({ id: generateId("pq"), checked: false, question: q })),
-      };
-    } catch {
-      // 回退智能生成
-    }
+  if (!resolved.enabled) {
+    throw new Error("未配置可用的大模型 API Key，无法生成研学规划清单，请在右上角「设置」或 .env.local 中配置后重试。");
   }
 
-  return buildMockPlanChecklist(params.form);
+  const directiveBlock =
+    params.userDirectives && params.userDirectives.length > 0
+      ? `\n\n## 用户在对话框中明确下达的最高优先级要求（必须 100% 严格照做，严禁擅自改动用户指定的时间与活动！）\n${params.userDirectives
+          .map((d, i) => `${i + 1}. ${d}`)
+          .join("\n")}`
+      : "";
+  const prompt =
+    renderPrompt(PLANNER_PROMPT, {
+      form_json: JSON.stringify(params.form, null, 2),
+      kb_snippets: params.kbSnippets,
+      long_term_memory: params.longTermMemory,
+    }) + directiveBlock;
+  const sys = renderPrompt(SYSTEM_PROMPT, {
+    project_state: "planning",
+    current_step: "Step 2 智能规划",
+    working_memory: JSON.stringify(params.form),
+    long_term_memory: params.longTermMemory || "无",
+  });
+
+  try {
+    const llmPlan = await callLLMJson({
+      prompt,
+      system: sys,
+      schema: PlannerLLMOutputSchema,
+      config: params.config,
+      maxTokens: 6144,
+    });
+
+    return {
+      summary: llmPlan.summary,
+      objectives: llmPlan.objectives.map((o) => ({ id: generateId("obj"), checked: true, ...o })),
+      itinerary: llmPlan.itinerary.map((it) => ({ id: generateId("iti"), checked: true, ...it })),
+      courseModules: llmPlan.courseModules.map((m) => ({ id: generateId("mod"), checked: true, ...m })),
+      resourceNeeds: llmPlan.resourceNeeds.map((r) => ({ id: generateId("res"), checked: true, ...r })),
+      risks: llmPlan.risks.map((rk) => ({ id: generateId("rsk"), checked: true, ...rk })),
+      pendingQuestions: llmPlan.pendingQuestions.map((q) => ({ id: generateId("pq"), checked: false, question: q })),
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`大模型生成研学规划清单失败：${msg}`);
+  }
 }
 
 const PlanPatchResultSchema = z.object({

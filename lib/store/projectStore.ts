@@ -122,12 +122,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   baseUrl: "https://zerocode.kaynlab.com/v1",
   apiKey: "",
   model: "deepseek-v4.1-flash",
-  orgName: "知行远方国际研学教育集团",
+  fallbackBaseUrl: "",
+  fallbackApiKey: "",
+  fallbackModel: "",
+  orgName: "",
   orgLogo: "",
-  orgQualification: "L-BJ-CJ00892 / 全国中小学生研学实践示范承办机构",
+  orgQualification: "",
   orgStyle: "严谨规范、课标闭环、安全兜底、面向校方与家委会汇报",
-  contactPhone: "400-860-2026",
-  dataSource: "mock",
+  contactPhone: "",
+  dataSource: "live",
   supplierApiBase: "",
   kbApiBase: "",
   apiToken: "",
@@ -137,6 +140,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maxDailyHoursMiddle: 7,
   ragBaseUrl: "https://rag.dntai.online",
   ragApiToken: "",
+  qweatherApiHost: "",
+  qweatherApiKey: "",
+  amapApiKey: "",
   imageGenEnabled: true,
   imageGenBaseUrl: "https://sapi.nyro.lol",
   imageGenApiKey: "",
@@ -230,29 +236,9 @@ export function createInitialProject(name?: string, partialForm?: Partial<Intake
         id: generateId("msg"),
         role: "assistant",
         content:
-          "您好！我是您的「研学Agent」项目总策划。您可以直接在对话框告诉我项目需求（例如：*“我接到了天津市实验中学初二180名学生去北京3天2晚的科技创新研学，天津出发，人均预算1450元”*），我会自动为您抽取预填右侧表单，并引导您完成从**智能规划 → 供应商匹配与预算 → 研学方案 → 研学手册 → 质检交付**的全流程！",
+          "您好！我是您的「研学Agent」项目总策划。您可以直接在对话框告诉我真实项目需求（包含学校全称、学段年级、师生人数、出发地与目的地、出行天数及预算标准），我会自动抽取写入右侧表单，并协助您完成从**智能规划 → 真实供应商匹配与预算 → 研学方案 → 研学手册 → 质检交付**的全流程。",
         createdAt: now,
         step: 1,
-        actionButtons: [
-          {
-            id: "btn_demo_bj",
-            label: "示例：北京科技创新3日研学",
-            action: "fill_demo_bj",
-            variant: "outline",
-          },
-          {
-            id: "btn_demo_xa",
-            label: "示例：西安历史文化4日研学",
-            action: "fill_demo_xa",
-            variant: "outline",
-          },
-          {
-            id: "btn_demo_hz",
-            label: "示例：杭州生态与数字3日研学",
-            action: "fill_demo_hz",
-            variant: "outline",
-          },
-        ],
       },
     ],
     reasoningTraces: [],
@@ -309,7 +295,12 @@ interface ProjectStoreState {
   applySupplierDirectives: (directives: SupplierDirective[]) => { applied: SupplierMatch[]; pending: SupplierDirective[]; notFound: SupplierDirective[] };
 
   setProposal: (proposal: StudyDocument) => void;
-  updateProposalSection: (sectionKey: string, content: string, status?: DocumentSection["status"]) => void;
+  updateProposalSection: (
+    sectionKey: string,
+    content: string,
+    status?: DocumentSection["status"],
+    errorMessage?: string
+  ) => void;
   setHandbook: (
     version: "student" | "teacher",
     doc: StudyDocument,
@@ -327,6 +318,8 @@ interface ProjectStoreState {
   appendReflectionLog: (log: ReflectionLog) => void;
 
   updateSettings: (patch: Partial<AppSettings>) => void;
+  setLongTermMemories: (memories: MemoryItem[]) => void;
+  removeLongTermMemory: (idOrKey: string) => void;
   setInspectorOpen: (open: boolean) => void;
   setActiveInspectorTab: (tab: InspectorTab) => void;
 }
@@ -480,16 +473,7 @@ export const useProjectStore = create<ProjectStoreState>()(
         projects: [seedProject],
         currentProjectId: seedProject.id,
         settings: DEFAULT_SETTINGS,
-        longTermMemories: [
-          {
-            id: "mem_init_pref",
-            scope: "long",
-            key: "preferred_destinations",
-            label: "历史常用目的地",
-            value: ["北京", "西安", "杭州"],
-            updatedAt: new Date().toISOString(),
-          },
-        ],
+        longTermMemories: [],
         inspectorOpen: false,
         activeInspectorTab: "planner",
 
@@ -1526,15 +1510,26 @@ export const useProjectStore = create<ProjectStoreState>()(
           }));
         },
 
-        updateProposalSection: (sectionKey, content, status = "done") => {
+        updateProposalSection: (sectionKey, content, status = "done", errorMessage) => {
           mutateCurrent((p) => {
             if (!p.proposal) return p;
             const now = new Date().toISOString();
             const nextSections = p.proposal.sections.map((sec) =>
-              sec.key === sectionKey ? { ...sec, content, status, updatedAt: now } : sec
+              sec.key === sectionKey
+                ? {
+                    ...sec,
+                    content: status === "error" || status === "generating" ? sec.content : content,
+                    status,
+                    errorMessage: status === "error" ? errorMessage || "章节生成失败" : undefined,
+                    updatedAt: now,
+                  }
+                : sec
             );
-            const remainingAffected = (p.proposal.affectedSectionKeys || []).filter((k) => k !== sectionKey);
-            const allDone = nextSections.every((s) => s.content.trim().length > 0);
+            const remainingAffected =
+              status === "done"
+                ? (p.proposal.affectedSectionKeys || []).filter((k) => k !== sectionKey)
+                : p.proposal.affectedSectionKeys || [];
+            const allDone = nextSections.every((s) => s.content.trim().length > 0 && s.status !== "error");
             return {
               ...p,
               proposal: {
@@ -1646,13 +1641,25 @@ export const useProjectStore = create<ProjectStoreState>()(
           }));
         },
 
+        setLongTermMemories: (memories) => {
+          set({ longTermMemories: memories.filter((m) => m.id !== "mem_init_pref") });
+        },
+
+        removeLongTermMemory: (idOrKey) => {
+          set((state) => ({
+            longTermMemories: state.longTermMemories.filter(
+              (m) => m.id !== idOrKey && m.key !== idOrKey
+            ),
+          }));
+        },
+
         setInspectorOpen: (open) => set({ inspectorOpen: open }),
         setActiveInspectorTab: (tab) => set({ activeInspectorTab: tab }),
       };
     },
     {
       name: "study-tour-agent-storage-v1",
-      version: 6,
+      version: 7,
       migrate: (persistedState: unknown, version: number) => {
         let state = (persistedState || {}) as Partial<ProjectStoreState>;
         if (version < 3 && state.settings) {
@@ -1751,6 +1758,53 @@ export const useProjectStore = create<ProjectStoreState>()(
               ...proj,
               form: normalizeTeacherFreePolicy(proj.form),
             })),
+          };
+        }
+        // v7：全面清理历史预置 Mock/Demo 数据（虚构默认机构、预埋长期记忆、示例按钮与 dataSource="mock"）
+        if (version < 7) {
+          const prevSettings = (state.settings || {}) as Partial<AppSettings>;
+          const cleanedSettings: AppSettings = {
+            ...DEFAULT_SETTINGS,
+            ...prevSettings,
+            dataSource: prevSettings.dataSource === "http" ? "http" : "live",
+            orgName:
+              prevSettings.orgName === "知行远方国际研学教育集团"
+                ? ""
+                : prevSettings.orgName ?? "",
+            orgQualification:
+              prevSettings.orgQualification === "L-BJ-CJ00892 / 全国中小学生研学实践示范承办机构"
+                ? ""
+                : prevSettings.orgQualification ?? "",
+            contactPhone:
+              prevSettings.contactPhone === "400-860-2026"
+                ? ""
+                : prevSettings.contactPhone ?? "",
+          };
+          const cleanedMemories = Array.isArray(state.longTermMemories)
+            ? state.longTermMemories.filter((m) => m.id !== "mem_init_pref")
+            : [];
+          const cleanedProjects = Array.isArray(state.projects)
+            ? state.projects.map((proj) => ({
+                ...proj,
+                messages: Array.isArray(proj.messages)
+                  ? proj.messages.map((msg) =>
+                      msg.actionButtons?.some((b) => b.action?.startsWith("fill_demo_"))
+                        ? {
+                            ...msg,
+                            actionButtons: msg.actionButtons.filter(
+                              (b) => !b.action?.startsWith("fill_demo_")
+                            ),
+                          }
+                        : msg
+                    )
+                  : [],
+              }))
+            : state.projects;
+          state = {
+            ...state,
+            settings: cleanedSettings,
+            longTermMemories: cleanedMemories,
+            projects: cleanedProjects,
           };
         }
         return state;

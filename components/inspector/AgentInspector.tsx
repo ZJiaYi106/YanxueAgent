@@ -216,10 +216,10 @@ export function AgentInspector() {
           <div className="space-y-2.5">
             <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-100 text-[11px] text-slate-600 flex items-center justify-between">
               <span>
-                <strong className="text-amber-700">MCP ToolRegistry</strong>：统一连接真实供应商库、知识库、气象与预算器
+                <strong className="text-amber-700">MCP ToolRegistry</strong>：统一连接真实供应商库、研学智库、和风天气、高德路线与预算器
               </span>
               <span className="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-mono text-amber-700">
-                {settings.dataSource.toUpperCase()}
+                LIVE
               </span>
             </div>
 

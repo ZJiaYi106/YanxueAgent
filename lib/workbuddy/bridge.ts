@@ -313,7 +313,14 @@ export async function exportProjectContextForWorkBuddy(project: Project, setting
     `- **预算标准**：${f.budgetType === "per_person" ? "人均" : "总额"} ¥${f.budgetAmount}${
       project.budget ? `（已核算总计 ¥${project.budget.total}，学生人均 ¥${project.budget.perPerson}）` : ""
     }`,
-    `- **机构主体**：${settings.orgName}（${settings.orgQualification}）`,
+    settings.orgName?.trim() || settings.orgQualification?.trim()
+      ? `- **机构主体**：${[
+          settings.orgName?.trim(),
+          settings.orgQualification?.trim() ? `（${settings.orgQualification.trim()}）` : "",
+        ]
+          .filter(Boolean)
+          .join("")}`
+      : "- **机构主体**：未指定（切勿虚构承办机构名称或资质号）",
     "",
     `## 交付回传规范（WorkBuddy 生成后请保存到以下目录，本网页将自动实时解析展示）`,
     `- **同步收件箱目录**：\`${inboxDir}\``,

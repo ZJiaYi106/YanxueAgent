@@ -20,6 +20,7 @@ import {
   SlidersHorizontal,
   ChevronDown,
   Shapes,
+  RotateCcw,
 } from "lucide-react";
 import { ExportDocFormat, PageLayoutMode } from "@/types/project";
 import { pageLayoutLabel } from "@/lib/export/pageLayout";
@@ -34,6 +35,7 @@ import { WorkBuddyGenerationProgressCard } from "@/components/workbuddy/WorkBudd
 
 interface Step5HandbookProps {
   loadingVersion: "student" | "teacher" | "both" | null;
+  generationError?: { version: "student" | "teacher"; message: string } | null;
   exportingFormat: string | null;
   workBuddyArtifacts?: WorkBuddyArtifact[];
   workBuddyJob?: WorkBuddyDispatchJob | null;
@@ -59,6 +61,8 @@ interface Step5HandbookProps {
 }
 
 export function Step5Handbook({
+  loadingVersion,
+  generationError = null,
   exportingFormat,
   workBuddyArtifacts = [],
   workBuddyJob,
@@ -74,6 +78,7 @@ export function Step5Handbook({
   onOpenWorkBuddy,
   onImportWorkBuddyArtifact,
   onRemoveWorkBuddyArtifact,
+  onGenerateHandbook,
   onExportHandbook,
   onConfirmToStep6,
 }: Step5HandbookProps) {
@@ -230,6 +235,29 @@ export function Step5Handbook({
         </SmoothCollapse>
       </div>
 
+      {generationError && (
+        <div className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">
+                《研学手册（{generationError.version === "student" ? "学生版" : "教师带队版"}）》生成失败
+              </div>
+              <div className="text-[11px] text-[#B91C1C] mt-0.5">{generationError.message}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={Boolean(loadingVersion)}
+            onClick={() => onGenerateHandbook(generationError.version)}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] disabled:opacity-50"
+          >
+            {loadingVersion ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+            重试生成该版本
+          </button>
+        </div>
+      )}
+
       {/* WorkBuddy 主动派发实时状态条 */}
       {showJobBanner && workBuddyJob && (
         <WorkBuddyDispatchBanner
@@ -282,7 +310,7 @@ export function Step5Handbook({
           <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-slate-900">{currentDoc.title}</span>
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-[#2563EB] font-semibold">
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-accent text-accent-foreground border border-accent-border font-semibold">
                 共 {pages.length} 页
               </span>
               {currentDoc.isStale && (
@@ -298,7 +326,7 @@ export function Step5Handbook({
                 <button
                   disabled={Boolean(exportingFormat)}
                   onClick={() => onExportHandbook("student", "docx")}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-blue-200 bg-blue-50/70 text-[#2563EB] hover:bg-blue-100/70 disabled:opacity-40"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-accent-border bg-accent text-accent-foreground hover:bg-[#FEF1D6] disabled:opacity-40 transition-colors"
                 >
                   {exportingFormat === "handbook_student_docx" ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -327,7 +355,7 @@ export function Step5Handbook({
                   disabled={Boolean(exportingFormat)}
                   title="原生形状与可编辑文字绘制，无整页位图背景，适合交广告公司印前制作"
                   onClick={() => onExportHandbook("student", "vector_pptx")}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-cyan-200 bg-cyan-50/80 text-cyan-700 hover:bg-cyan-100/80 disabled:opacity-40"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-amber-200 bg-amber-50/80 text-amber-800 hover:bg-amber-100/80 disabled:opacity-40 transition-colors"
                 >
                   {exportingFormat === "handbook_student_vector_pptx" ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -370,8 +398,8 @@ export function Step5Handbook({
                 }}
                 className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
                   i === safeIdx
-                    ? "bg-[#2563EB] text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-secondary text-[#52524E] hover:bg-[#EFECE6]"
                 }`}
               >
                 P{i + 1} · {p.title.slice(0, 10)}
@@ -391,7 +419,7 @@ export function Step5Handbook({
                   {editingPage ? (
                     <button
                       onClick={savePageEdit}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2563EB] text-white text-[10px]"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-primary text-primary-foreground text-[10px]"
                     >
                       <Check className="w-3 h-3" /> 保存本页
                     </button>
@@ -401,7 +429,7 @@ export function Step5Handbook({
                         setDraftContent(currentPage?.content || "");
                         setEditingPage(true);
                       }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-600 hover:text-[#2563EB] text-[10px]"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-secondary text-[#52524E] hover:text-accent-foreground text-[10px] transition-colors"
                     >
                       <Pencil className="w-3 h-3" /> 编辑本页
                     </button>
@@ -415,7 +443,7 @@ export function Step5Handbook({
                     rows={14}
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
-                    className="w-full p-3 rounded-xl border border-[#2563EB] font-mono text-xs text-slate-800 focus:outline-none"
+                    className="w-full p-3 rounded-xl border border-ring font-mono text-xs text-foreground focus:outline-none"
                   />
                 ) : (
                   <div className="prose-study">

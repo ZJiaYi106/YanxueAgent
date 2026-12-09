@@ -41,6 +41,9 @@ export async function POST(req: NextRequest) {
       baseUrl: settings?.baseUrl,
       apiKey: settings?.apiKey,
       model: settings?.model,
+      fallbackBaseUrl: settings?.fallbackBaseUrl,
+      fallbackApiKey: settings?.fallbackApiKey,
+      fallbackModel: settings?.fallbackModel,
     };
     const connectorCfg = {
       dataSource: settings?.dataSource,
@@ -49,6 +52,9 @@ export async function POST(req: NextRequest) {
       apiToken: settings?.apiToken,
       ragBaseUrl: settings?.ragBaseUrl,
       ragApiToken: settings?.ragApiToken,
+      qweatherApiHost: settings?.qweatherApiHost,
+      qweatherApiKey: settings?.qweatherApiKey,
+      amapApiKey: settings?.amapApiKey,
     };
 
     if (stepAction === "generate_plan") {
@@ -125,6 +131,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         resources: matchOut.resources,
         budget: mergedBudget,
+        supplierCount: matchOut.supplierCount,
         trace: matchOut.trace,
         toolLogs: matchOut.toolLogs,
         reflectionLog,

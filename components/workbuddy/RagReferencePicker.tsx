@@ -147,28 +147,28 @@ export function RagReferencePicker({
   };
 
   return (
-    <div className="rounded-xl border border-slate-200/90 bg-slate-50/70 px-3 py-2 text-xs space-y-2">
+    <div className="rounded-xl border border-border bg-secondary/75 px-3 py-2 text-xs space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span className="inline-flex items-center gap-1 font-semibold text-slate-700 shrink-0">
-            <BookMarked className="w-3.5 h-3.5 text-[#2563EB]" />
+          <span className="inline-flex items-center gap-1 font-semibold text-foreground shrink-0">
+            <BookMarked className="w-3.5 h-3.5 text-accent-foreground" strokeWidth={1.75} />
             知识库视觉/模组参考：
           </span>
 
           {loading && docs.length === 0 ? (
-            <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
               <Loader2 className="w-3 h-3 animate-spin" />
               正在同步研学智库...
             </span>
           ) : error ? (
             <span className="text-[11px] text-amber-700">{error}</span>
           ) : selectedDocs.length === 0 ? (
-            <span className="text-[11px] text-slate-400">未选用参考样板（点击右侧可挑选）</span>
+            <span className="text-[11px] text-muted-foreground">未选用参考样板（点击右侧可挑选）</span>
           ) : (
             selectedDocs.map((doc) => (
               <span
                 key={doc.id}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-blue-200 text-[11px] text-slate-700 max-w-[260px]"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-background border border-accent-border text-[11px] text-foreground max-w-[260px]"
                 title={`${doc.filename}（${doc.pageCount}页 · ${doc.category}）`}
               >
                 <span
@@ -177,7 +177,7 @@ export function RagReferencePicker({
                       ? "bg-orange-50 text-orange-700"
                       : doc.format === "PDF"
                       ? "bg-rose-50 text-rose-700"
-                      : "bg-blue-50 text-[#2563EB]"
+                      : "bg-accent text-accent-foreground"
                   }`}
                 >
                   {doc.format}
@@ -186,7 +186,7 @@ export function RagReferencePicker({
                 <button
                   type="button"
                   onClick={() => toggleDoc(doc.id)}
-                  className="text-slate-400 hover:text-slate-700 shrink-0"
+                  className="text-muted-foreground hover:text-foreground shrink-0"
                   title="移除此参考样板"
                 >
                   <X className="w-3 h-3" />
@@ -200,7 +200,7 @@ export function RagReferencePicker({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-slate-200 text-slate-600 hover:border-[#2563EB] hover:text-[#2563EB] shrink-0 transition-colors"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-background border border-border text-[#52524E] hover:border-ring hover:text-accent-foreground shrink-0 transition-colors"
         >
           <span>{open ? "收起样板库" : `选择参考样板${docs.length ? ` (${docs.length}份)` : ""}`}</span>
           <ChevronDown
@@ -221,7 +221,7 @@ export function RagReferencePicker({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索研学智库文档（如 研学手册 / 延安 / 红楼梦 / 43中 / 雄安 / 科技馆）..."
-                className="w-full pl-8 pr-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] focus:border-[#2563EB] focus:outline-none"
+                className="w-full pl-8 pr-2.5 py-1 rounded-lg border border-input bg-background text-[11px] focus:border-ring focus:outline-none"
               />
             </div>
 
@@ -233,8 +233,8 @@ export function RagReferencePicker({
                   onClick={() => setFormatFilter(fmt)}
                   className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
                     formatFilter === fmt
-                      ? "bg-[#2563EB] border-[#2563EB] text-white"
-                      : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                      ? "bg-primary border-primary text-primary-foreground"
+                      : "bg-background border-border text-[#52524E] hover:bg-secondary"
                   }`}
                 >
                   {fmt === "ALL" ? "全部" : fmt}
@@ -244,7 +244,7 @@ export function RagReferencePicker({
                 type="button"
                 onClick={() => loadDocs(true)}
                 disabled={loading}
-                className="p-1 rounded-md border border-slate-200 bg-white text-slate-500 hover:text-[#2563EB]"
+                className="p-1 rounded-md border border-border bg-background text-muted-foreground hover:text-accent-foreground"
                 title="重新拉取知识库最新目录"
               >
                 <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
@@ -277,16 +277,16 @@ export function RagReferencePicker({
                   onClick={() => toggleDoc(doc.id)}
                   className={`p-2.5 rounded-lg border cursor-pointer transition-colors flex items-start justify-between gap-2 ${
                     checked
-                      ? "bg-blue-50/70 border-[#2563EB] shadow-sm"
-                      : "bg-white border-slate-200 hover:border-slate-300"
+                      ? "bg-accent border-primary shadow-sm"
+                      : "bg-background border-border hover:border-ring/70"
                   }`}
                 >
                   <div className="flex items-start gap-2 min-w-0">
                     <span
                       className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                         checked
-                          ? "bg-[#2563EB] border-[#2563EB] text-white"
-                          : "bg-white border-slate-300"
+                          ? "bg-primary border-primary text-primary-foreground"
+                          : "bg-background border-input"
                       }`}
                     >
                       {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
@@ -299,7 +299,7 @@ export function RagReferencePicker({
                               ? "bg-orange-50 text-orange-700"
                               : doc.format === "PDF"
                               ? "bg-rose-50 text-rose-700"
-                              : "bg-blue-50 text-[#2563EB]"
+                              : "bg-accent text-accent-foreground"
                           }`}
                         >
                           {doc.format === "PPTX" ? (
@@ -334,7 +334,7 @@ export function RagReferencePicker({
                     target="_blank"
                     rel="noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    className="p-1 rounded text-slate-400 hover:text-[#2563EB] shrink-0"
+                    className="p-1 rounded text-muted-foreground hover:text-accent-foreground shrink-0"
                     title="在新窗口查看原文件"
                   >
                     <ExternalLink className="w-3 h-3" />

@@ -17,12 +17,17 @@ import {
   Archive,
   Loader2,
   Shapes,
+  Lightbulb,
+  Check,
 } from "lucide-react";
 import { ExportDocFormat } from "@/types/project";
 import { WorkBuddyArtifact } from "@/types/workbuddy";
 import { ExportApiFormat } from "@/app/api/export/route";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { FormatOptionsBar } from "./FormatOptionsBar";
+import { SlidingNumber } from "@/components/ui/sliding-number";
+import { SpotlightCard } from "@/components/ui/spotlight-card";
+import { Badge } from "@/components/ui/badge";
 
 interface Step6ReviewProps {
   loadingReview: boolean;
@@ -138,33 +143,39 @@ export function Step6Review({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
             <div
-              className={`w-12 h-12 rounded-2xl flex flex-col items-center justify-center font-bold text-white shrink-0 ${
+              className={`w-12 h-12 rounded-2xl flex flex-col items-center justify-center font-bold text-white shrink-0 shadow-xs ${
                 !review
-                  ? "bg-[#2563EB]"
+                  ? "bg-primary"
                   : review.passed
                   ? "bg-[#10B981]"
-                  : "bg-[#F59E0B]"
+                  : "bg-[#D97706]"
               }`}
             >
-              <span className="text-base leading-none">{review ? review.score : "--"}</span>
+              <span className="text-base leading-none tabular-nums">
+                {review ? <SlidingNumber value={review.score} /> : "--"}
+              </span>
               <span className="text-[9px] opacity-90 mt-0.5">质检分</span>
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900">⑥ Reflection 多维反思质检报告</h2>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-foreground">⑥ Reflection 多维反思质检报告</h2>
                 {review && (
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                      review.passed
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-amber-100 text-amber-800"
-                    }`}
-                  >
-                    {review.passed ? "✅ 审核通过可交付" : "⚠️ 建议修复后再交付"}
-                  </span>
+                  <Badge variant={review.passed ? "success" : "warning"}>
+                    {review.passed ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                        审核通过可交付
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                        建议修复后再交付
+                      </>
+                    )}
+                  </Badge>
                 )}
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-muted-foreground mt-0.5">
                 {review
                   ? review.summary
                   : "结合硬性规则引擎（师生比、预算、时间）与大模型专家软审查生成的交付前质检单"}
@@ -175,7 +186,7 @@ export function Step6Review({
           <button
             onClick={onRunReview}
             disabled={loadingReview}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-[#2563EB] hover:bg-blue-100 disabled:opacity-50"
+            className="liquid-btn-pink-accent inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingReview ? "animate-spin" : ""}`} />
             {loadingReview ? "正在全面反思审查..." : "重新执行质检"}
@@ -237,27 +248,42 @@ export function Step6Review({
                         ? "bg-red-50/50 border-red-200"
                         : iss.level === "warning"
                         ? "bg-amber-50/40 border-amber-200"
-                        : "bg-blue-50/40 border-blue-200"
+                        : "bg-accent border-accent-border"
                     }`}
                   >
                     <div className="space-y-1 flex-1 min-w-[240px] text-xs">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             iss.level === "error"
                               ? "bg-[#EF4444] text-white"
                               : iss.level === "warning"
-                              ? "bg-[#F59E0B] text-white"
-                              : "bg-[#2563EB] text-white"
+                              ? "bg-[#D97706] text-white"
+                              : "bg-primary text-primary-foreground"
                           }`}
                         >
-                          {iss.level === "error" ? "❌ 问题阻断" : iss.level === "warning" ? "⚠️ 风险提示" : "💡 优化建议"}
+                          {iss.level === "error" ? (
+                            <>
+                              <XCircle className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                              问题阻断
+                            </>
+                          ) : iss.level === "warning" ? (
+                            <>
+                              <AlertTriangle className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                              风险提示
+                            </>
+                          ) : (
+                            <>
+                              <Lightbulb className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                              优化建议
+                            </>
+                          )}
                         </span>
-                        <span className="font-bold text-slate-800">[{iss.dimension}]</span>
-                        <span className="text-[11px] text-slate-500">定位：{iss.location}</span>
+                        <span className="font-bold text-foreground">[{iss.dimension}]</span>
+                        <span className="text-[11px] text-muted-foreground">定位：{iss.location}</span>
                       </div>
-                      <p className="text-slate-800 font-medium">{iss.problem}</p>
-                      <p className="text-slate-600 text-[11px]">
+                      <p className="text-foreground font-medium">{iss.problem}</p>
+                      <p className="text-[#52524E] text-[11px]">
                         <strong>修复方案：</strong>
                         {iss.fix}
                       </p>
@@ -267,7 +293,7 @@ export function Step6Review({
                       <button
                         disabled={Boolean(fixingIssueId)}
                         onClick={() => onAutoFixIssue(iss.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 shrink-0"
+                        className="liquid-btn-sky inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold disabled:opacity-50 shrink-0"
                       >
                         {fixingIssueId === iss.id ? (
                           <>
@@ -303,7 +329,7 @@ export function Step6Review({
           <button
             onClick={() => onExportFile("all_zip")}
             disabled={Boolean(exportingFormat)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-[#2563EB] text-white hover:bg-blue-700 shadow-sm disabled:opacity-50"
+            className="liquid-btn-sky inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold disabled:opacity-50"
           >
             {exportingFormat === "all_zip" ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -334,227 +360,260 @@ export function Step6Review({
 
         <div className="grid grid-cols-1 gap-2.5">
           {/* 研学方案导出 */}
-          <div className="p-3.5 rounded-xl border border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-lg bg-blue-100 text-[#2563EB] flex items-center justify-center shrink-0">
-                <FileText className="w-5 h-5" />
+          <SpotlightCard
+            spotlightColor="rgba(217, 154, 78, 0.11)"
+            spotlightSize={260}
+            className="rounded-xl border-border bg-secondary/45 p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-accent border border-accent-border text-accent-foreground flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" strokeWidth={1.75} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-foreground truncate">《研学旅行实施方案》</span>
+                    {proposalWbArtifacts.length > 0 && (
+                      <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                        已同步定稿
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {proposalWbArtifacts.length > 0
+                      ? `已生成 · 含 WorkBuddy 视觉定稿（${summarizeWbFormats(proposalWbArtifacts)}），优先直接导出原文件`
+                      : project.proposal
+                      ? "已定稿 · 含11章完整正文（支持 Word / 汇报PPT / PDF / MD）"
+                      : "尚未生成（可在Step4生成）"}
+                  </div>
+                </div>
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-900 truncate">《研学旅行实施方案》</span>
-                  {proposalWbArtifacts.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700 shrink-0">
-                      已同步定稿
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  {proposalWbArtifacts.length > 0
-                    ? `已生成 · 含 WorkBuddy 视觉定稿（${summarizeWbFormats(proposalWbArtifacts)}），优先直接导出原文件`
-                    : project.proposal
-                    ? "已定稿 · 含11章完整正文（支持 Word / 汇报PPT / PDF / MD）"
-                    : "尚未生成（可在Step4生成）"}
-                </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  disabled={!hasProposal || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("proposal_docx")}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-accent-border text-accent-foreground hover:bg-accent disabled:opacity-40 transition-colors"
+                >
+                  {exportingFormat === "proposal_docx" ? "导出中..." : "Word"}
+                </button>
+                <button
+                  disabled={!hasProposal || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("proposal_pptx")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-orange-50/80 border border-orange-200 text-orange-700 hover:bg-orange-100/80 disabled:opacity-40 transition-colors"
+                >
+                  <Presentation className="w-3 h-3" />
+                  {exportingFormat === "proposal_pptx" ? "导出中..." : "PPT"}
+                </button>
+                <button
+                  disabled={!hasProposal}
+                  onClick={() => onPrintPdf("proposal")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-[#3F3F3C] hover:border-ring hover:text-accent-foreground disabled:opacity-40 transition-colors"
+                >
+                  <Printer className="w-3 h-3" /> PDF
+                </button>
+                <button
+                  disabled={!hasProposal || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("proposal_md")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-muted-foreground hover:border-ring hover:text-foreground disabled:opacity-40 transition-colors"
+                >
+                  <FileCode2 className="w-3 h-3" /> MD
+                </button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                disabled={!hasProposal || Boolean(exportingFormat)}
-                onClick={() => onExportFile("proposal_docx")}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-blue-200 text-[#2563EB] hover:bg-blue-50 disabled:opacity-40"
-              >
-                {exportingFormat === "proposal_docx" ? "导出中..." : "Word"}
-              </button>
-              <button
-                disabled={!hasProposal || Boolean(exportingFormat)}
-                onClick={() => onExportFile("proposal_pptx")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-orange-50/80 border border-orange-200 text-orange-700 hover:bg-orange-100/80 disabled:opacity-40"
-              >
-                <Presentation className="w-3 h-3" />
-                {exportingFormat === "proposal_pptx" ? "导出中..." : "PPT"}
-              </button>
-              <button
-                disabled={!hasProposal}
-                onClick={() => onPrintPdf("proposal")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-700 hover:border-[#2563EB] hover:text-[#2563EB] disabled:opacity-40"
-              >
-                <Printer className="w-3 h-3" /> PDF
-              </button>
-              <button
-                disabled={!hasProposal || Boolean(exportingFormat)}
-                onClick={() => onExportFile("proposal_md")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-40"
-              >
-                <FileCode2 className="w-3 h-3" /> MD
-              </button>
-            </div>
-          </div>
+          </SpotlightCard>
 
           {/* 预算表 Excel */}
-          <div className="p-3.5 rounded-xl border border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                <FileSpreadsheet className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-900 truncate">《项目经费预算测算表》</div>
-                <div className="text-[11px] text-slate-500">
-                  {project.budget ? `合计 ¥${project.budget.total} · 含优化建议表` : "待生成预算"}
+          <SpotlightCard
+            spotlightColor="rgba(16, 185, 129, 0.1)"
+            spotlightSize={260}
+            className="rounded-xl border-border bg-secondary/45 p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-5 h-5" strokeWidth={1.75} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-foreground truncate">《项目经费预算测算表》</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {project.budget ? `合计 ¥${project.budget.total.toLocaleString("zh-CN")} · 含优化建议表` : "待生成预算"}
+                  </div>
                 </div>
               </div>
+              <button
+                disabled={!project.budget || Boolean(exportingFormat)}
+                onClick={() => onExportFile("budget_xlsx")}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-[#3F3F3C] hover:border-emerald-500 hover:text-emerald-700 disabled:opacity-40 shrink-0 transition-colors"
+              >
+                导出 Excel (.xlsx)
+              </button>
             </div>
-            <button
-              disabled={!project.budget || Boolean(exportingFormat)}
-              onClick={() => onExportFile("budget_xlsx")}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-700 hover:border-emerald-600 hover:text-emerald-700 disabled:opacity-40 shrink-0"
-            >
-              导出 Excel (.xlsx)
-            </button>
-          </div>
+          </SpotlightCard>
 
           {/* 学生手册 */}
-          <div className="p-3.5 rounded-xl border border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                <FileText className="w-5 h-5" />
+          <SpotlightCard
+            spotlightColor="rgba(217, 154, 78, 0.11)"
+            spotlightSize={260}
+            className="rounded-xl border-border bg-secondary/45 p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-primary/10 border border-primary/20 text-primary flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" strokeWidth={1.75} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-foreground truncate">《研学手册·学生版》</span>
+                    {studentWbArtifacts.length > 0 && (
+                      <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                        已同步定稿
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {studentWbArtifacts.length > 0
+                      ? `已生成 · 含 WorkBuddy 定稿（${summarizeWbFormats(studentWbArtifacts)}），支持直接下载或转换导出`
+                      : project.handbooks.student
+                      ? "含探究任务单与行前宣讲 PPT / Word"
+                      : "未生成（可在Step5一键生成）"}
+                  </div>
+                </div>
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-900 truncate">《研学手册·学生版》</span>
-                  {studentWbArtifacts.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700 shrink-0">
-                      已同步定稿
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  {studentWbArtifacts.length > 0
-                    ? `已生成 · 含 WorkBuddy 定稿（${summarizeWbFormats(studentWbArtifacts)}），支持直接下载或转换导出`
-                    : project.handbooks.student
-                    ? "含探究任务单与行前宣讲 PPT / Word"
-                    : "未生成（可在Step5一键生成）"}
-                </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  disabled={!hasStudentHandbook || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("handbook_student_docx")}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-accent-border text-accent-foreground hover:bg-accent disabled:opacity-40 transition-colors"
+                >
+                  {exportingFormat === "handbook_student_docx" ? "导出中..." : "Word"}
+                </button>
+                <button
+                  disabled={!hasStudentHandbook || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("handbook_student_pptx")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-orange-50/80 border border-orange-200 text-orange-700 hover:bg-orange-100/80 disabled:opacity-40 transition-colors"
+                >
+                  <Presentation className="w-3 h-3" />
+                  {exportingFormat === "handbook_student_pptx" ? "导出中..." : "PPT"}
+                </button>
+                <button
+                  disabled={!hasStudentHandbook || Boolean(exportingFormat)}
+                  title="原生形状与可编辑文字绘制，无整页位图背景，适合交广告公司印前制作"
+                  onClick={() => onExportFile("handbook_student_vector_pptx")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-50/80 border border-amber-200 text-amber-800 hover:bg-amber-100/80 disabled:opacity-40 transition-colors"
+                >
+                  <Shapes className="w-3 h-3" />
+                  {exportingFormat === "handbook_student_vector_pptx" ? "导出中..." : "印刷矢量"}
+                </button>
+                <button
+                  disabled={!hasStudentHandbook}
+                  onClick={() => onPrintPdf("student")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-[#3F3F3C] hover:border-ring hover:text-accent-foreground disabled:opacity-40 transition-colors"
+                >
+                  <Printer className="w-3 h-3" /> PDF
+                </button>
+                <button
+                  disabled={!hasStudentHandbook || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("handbook_student_md")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-muted-foreground hover:border-ring hover:text-foreground disabled:opacity-40 transition-colors"
+                >
+                  <FileCode2 className="w-3 h-3" /> MD
+                </button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                disabled={!hasStudentHandbook || Boolean(exportingFormat)}
-                onClick={() => onExportFile("handbook_student_docx")}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-blue-200 text-[#2563EB] hover:bg-blue-50 disabled:opacity-40"
-              >
-                {exportingFormat === "handbook_student_docx" ? "导出中..." : "Word"}
-              </button>
-              <button
-                disabled={!hasStudentHandbook || Boolean(exportingFormat)}
-                onClick={() => onExportFile("handbook_student_pptx")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-orange-50/80 border border-orange-200 text-orange-700 hover:bg-orange-100/80 disabled:opacity-40"
-              >
-                <Presentation className="w-3 h-3" />
-                {exportingFormat === "handbook_student_pptx" ? "导出中..." : "PPT"}
-              </button>
-              <button
-                disabled={!hasStudentHandbook || Boolean(exportingFormat)}
-                title="原生形状与可编辑文字绘制，无整页位图背景，适合交广告公司印前制作"
-                onClick={() => onExportFile("handbook_student_vector_pptx")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-50/80 border border-cyan-200 text-cyan-700 hover:bg-cyan-100/80 disabled:opacity-40"
-              >
-                <Shapes className="w-3 h-3" />
-                {exportingFormat === "handbook_student_vector_pptx" ? "导出中..." : "印刷矢量"}
-              </button>
-              <button
-                disabled={!hasStudentHandbook}
-                onClick={() => onPrintPdf("student")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-700 hover:border-[#2563EB] disabled:opacity-40"
-              >
-                <Printer className="w-3 h-3" /> PDF
-              </button>
-              <button
-                disabled={!hasStudentHandbook || Boolean(exportingFormat)}
-                onClick={() => onExportFile("handbook_student_md")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-40"
-              >
-                <FileCode2 className="w-3 h-3" /> MD
-              </button>
-            </div>
-          </div>
+          </SpotlightCard>
 
           {/* 教师带队手册 */}
-          <div className="p-3.5 rounded-xl border border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                <FileText className="w-5 h-5" />
+          <SpotlightCard
+            spotlightColor="rgba(217, 154, 78, 0.11)"
+            spotlightSize={260}
+            className="rounded-xl border-border bg-secondary/45 p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" strokeWidth={1.75} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-foreground truncate">《研学手册·教师带队版》</span>
+                    {teacherWbArtifacts.length > 0 && (
+                      <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                        已同步定稿
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {teacherWbArtifacts.length > 0
+                      ? `已生成 · 含 WorkBuddy 定稿（${summarizeWbFormats(teacherWbArtifacts)}）`
+                      : project.handbooks.teacher
+                      ? "含15分钟流程节点与行前培训 PPT / Word"
+                      : "可选 · 暂未单独生成教师带队版（按需在 Step5 补充）"}
+                  </div>
+                </div>
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-900 truncate">《研学手册·教师带队版》</span>
-                  {teacherWbArtifacts.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700 shrink-0">
-                      已同步定稿
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  {teacherWbArtifacts.length > 0
-                    ? `已生成 · 含 WorkBuddy 定稿（${summarizeWbFormats(teacherWbArtifacts)}）`
-                    : project.handbooks.teacher
-                    ? "含15分钟流程节点与行前培训 PPT / Word"
-                    : "可选 · 暂未单独生成教师带队版（按需在 Step5 补充）"}
-                </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("handbook_teacher_docx")}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-accent-border text-accent-foreground hover:bg-accent disabled:opacity-40 transition-colors"
+                >
+                  Word
+                </button>
+                <button
+                  disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("handbook_teacher_pptx")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-orange-50/80 border border-orange-200 text-orange-700 hover:bg-orange-100/80 disabled:opacity-40 transition-colors"
+                >
+                  <Presentation className="w-3 h-3" /> PPT
+                </button>
+                <button
+                  disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
+                  title="原生形状与可编辑文字绘制，无整页位图背景，适合交广告公司印前制作"
+                  onClick={() => onExportFile("handbook_teacher_vector_pptx")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-50/80 border border-amber-200 text-amber-800 hover:bg-amber-100/80 disabled:opacity-40 transition-colors"
+                >
+                  <Shapes className="w-3 h-3" />
+                  {exportingFormat === "handbook_teacher_vector_pptx" ? "导出中..." : "印刷矢量"}
+                </button>
+                <button
+                  disabled={!hasTeacherHandbook}
+                  onClick={() => onPrintPdf("teacher")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-[#3F3F3C] hover:border-ring hover:text-accent-foreground disabled:opacity-40 transition-colors"
+                >
+                  <Printer className="w-3 h-3" /> PDF
+                </button>
+                <button
+                  disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
+                  onClick={() => onExportFile("handbook_teacher_md")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-muted-foreground hover:border-ring hover:text-foreground disabled:opacity-40 transition-colors"
+                >
+                  <FileCode2 className="w-3 h-3" /> MD
+                </button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
-                onClick={() => onExportFile("handbook_teacher_docx")}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-blue-200 text-[#2563EB] hover:bg-blue-50 disabled:opacity-40"
-              >
-                Word
-              </button>
-              <button
-                disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
-                onClick={() => onExportFile("handbook_teacher_pptx")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-orange-50/80 border border-orange-200 text-orange-700 hover:bg-orange-100/80 disabled:opacity-40"
-              >
-                <Presentation className="w-3 h-3" /> PPT
-              </button>
-              <button
-                disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
-                title="原生形状与可编辑文字绘制，无整页位图背景，适合交广告公司印前制作"
-                onClick={() => onExportFile("handbook_teacher_vector_pptx")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-50/80 border border-cyan-200 text-cyan-700 hover:bg-cyan-100/80 disabled:opacity-40"
-              >
-                <Shapes className="w-3 h-3" />
-                {exportingFormat === "handbook_teacher_vector_pptx" ? "导出中..." : "印刷矢量"}
-              </button>
-              <button
-                disabled={!hasTeacherHandbook}
-                onClick={() => onPrintPdf("teacher")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-700 hover:border-[#2563EB] disabled:opacity-40"
-              >
-                <Printer className="w-3 h-3" /> PDF
-              </button>
-              <button
-                disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
-                onClick={() => onExportFile("handbook_teacher_md")}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-40"
-              >
-                <FileCode2 className="w-3 h-3" /> MD
-              </button>
-            </div>
-          </div>
+          </SpotlightCard>
         </div>
 
         {/* 归档并沉淀长期记忆 */}
-        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-slate-500">
+        <div className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
             确认交付后可将项目归档至「历史项目」，并将本次常用目的地、预算水位与优选供应商自动沉淀到 <strong>长期记忆</strong>。
           </p>
           <button
             onClick={onArchiveProject}
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold bg-[#10B981] text-white hover:bg-emerald-600 shadow-xs transition-colors"
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold bg-[#10B981] text-white hover:bg-emerald-600 shadow-xs transition-colors"
           >
-            <Archive className="w-4 h-4" />
-            {project.status === "archived" ? "已归档并写入长期记忆 ✓" : "完成交付并归档沉淀记忆"}
+            {project.status === "archived" ? (
+              <>
+                <Check className="w-4 h-4" strokeWidth={2.2} aria-hidden="true" />
+                已归档并写入长期记忆
+              </>
+            ) : (
+              <>
+                <Archive className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                完成交付并归档沉淀记忆
+              </>
+            )}
           </button>
         </div>
       </div>

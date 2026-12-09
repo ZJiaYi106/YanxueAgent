@@ -12,12 +12,16 @@ import {
   Pin,
   ChevronDown,
   MessageSquareText,
+  ImagePlus,
+  X,
 } from "lucide-react";
 import { ChatActionButton, ChatMessage, StepId } from "@/types/project";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { generateId } from "@/lib/utils";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
 import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
+import { TextShimmer } from "@/components/ui/text-shimmer";
+import { BorderTrail } from "@/components/ui/border-trail";
 
 interface StudioChatSidebarProps {
   collapsed: boolean;
@@ -50,9 +54,7 @@ const STEP_PLACEHOLDER_MAP: Record<number, string> = {
 
 const STEP_QUICK_CHIPS: Record<StepId, Array<{ label: string; prompt?: string; action?: string }>> = {
   1: [
-    { label: "北京科技3日示例", action: "fill_demo_bj" },
-    { label: "西安文化4日示例", action: "fill_demo_xa" },
-    { label: "杭州生态3日示例", action: "fill_demo_hz" },
+    { label: "核查必填项缺口", prompt: "请帮我核查当前 Step 1 需求表单还缺哪些必填信息？" },
   ],
   2: [
     {
@@ -127,9 +129,11 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
             </div>
           )
         ) : (
-          <span className="inline-flex items-center gap-2 text-[#78716C] text-xs py-0.5">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C97A16]" />
-            正在执行您的指令...
+          <span className="inline-flex items-center gap-2 text-xs py-0.5">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-foreground" strokeWidth={1.75} />
+            <TextShimmer tone="warm" duration={1.9}>
+              正在思考并执行您的指令...
+            </TextShimmer>
           </span>
         )}
       </div>
@@ -244,7 +248,7 @@ const ChatComposer = memo(function ChatComposer({
   }, [input, pendingImages, sending, isBusy, onSend]);
 
   return (
-    <div className="relative z-10 p-3 bg-[#F7F7F5] border-t border-[#EAE8E2] space-y-2 shrink-0">
+    <div className="relative z-10 p-3 bg-gradient-to-t from-[#F5F2EC] via-[#F8F6F1]/95 to-transparent border-t border-[#E6E1D7]/90 space-y-2 shrink-0">
       {quickChips.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
           {quickChips.map((chip) => (
@@ -263,7 +267,7 @@ const ChatComposer = memo(function ChatComposer({
                   });
                 }
               }}
-              className="liquid-btn-ghost shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold disabled:opacity-45"
+              className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/95 border border-[#E6E1D7] text-[#52524E] shadow-[0_1px_3px_rgba(21,21,20,0.04)] hover:bg-accent hover:border-accent-border hover:text-accent-foreground transition-colors disabled:opacity-45"
             >
               {chip.label}
             </button>
@@ -280,18 +284,20 @@ const ChatComposer = memo(function ChatComposer({
               <button
                 type="button"
                 onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}
-                className="absolute inset-0 bg-black/45 text-white text-xs opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                className="absolute inset-0 bg-black/45 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
                 title="移除"
+                aria-label="移除附图"
               >
-                ✕
+                <X className="w-3.5 h-3.5" strokeWidth={2.2} />
               </button>
             </div>
           ))}
-          <span className="text-[10px] text-slate-400">{pendingImages.length} 张图片待发送</span>
+          <span className="text-[10px] text-muted-foreground">{pendingImages.length} 张图片待发送</span>
         </div>
       )}
 
-      <div className="bg-white rounded-[20px] border border-[#E5E3DD] focus-within:border-[#E6B873] focus-within:ring-2 focus-within:ring-[#F5D7A4]/45 transition-colors p-2 flex items-end gap-2 shadow-xs">
+      <div className="relative bg-white rounded-[22px] border border-[#E2DDD3] focus-within:border-ring focus-within:ring-2 focus-within:ring-accent-border/50 transition-all p-2 flex items-end gap-2 shadow-[0_8px_22px_-12px_rgba(21,21,20,0.16),inset_0_1px_0_rgba(255,255,255,0.95)] overflow-hidden">
+        <BorderTrail active={sending || isBusy} duration={3.2} borderWidth={1.5} />
         <input
           ref={fileInputRef}
           type="file"
@@ -309,13 +315,10 @@ const ChatComposer = memo(function ChatComposer({
           disabled={sending || isBusy}
           onClick={() => fileInputRef.current?.click()}
           title="添加图片（也可直接粘贴截图）"
-          className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-[#D97706] hover:bg-amber-50 transition-colors disabled:opacity-40"
+          aria-label="添加图片"
+          className="relative z-10 shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-accent-foreground hover:bg-accent transition-colors disabled:opacity-40"
         >
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-            <circle cx="8.5" cy="8.5" r="1.5" />
-            <path d="M21 15l-5-5L5 21" />
-          </svg>
+          <ImagePlus className="w-[17px] h-[17px]" strokeWidth={1.75} aria-hidden="true" />
         </button>
         <textarea
           ref={textareaRef}
@@ -341,16 +344,17 @@ const ChatComposer = memo(function ChatComposer({
             }
           }}
           placeholder={STEP_PLACEHOLDER_MAP[currentStep] || "直接输入要求或问题..."}
-          className="flex-1 bg-transparent text-[13px] text-[#151514] placeholder:text-[#A1A09A] resize-none focus:outline-none leading-5 px-2 py-1 max-h-32"
+          className="relative z-10 flex-1 bg-transparent text-[13px] text-foreground placeholder:text-[#A1A09A] resize-none focus:outline-none leading-5 px-2 py-1 max-h-32"
         />
         <button
           type="button"
           onClick={submitCurrent}
-          disabled={!input.trim() || sending || isBusy}
-          className="liquid-btn-sky w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-25 disabled:cursor-not-allowed shrink-0"
+          disabled={(!input.trim() && pendingImages.length === 0) || sending || isBusy}
+          className="relative z-10 liquid-btn-sky w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-25 disabled:cursor-not-allowed shrink-0"
           title="发送 (Enter，Shift+Enter 换行)"
+          aria-label="发送消息"
         >
-          {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}
+          {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" strokeWidth={2} />}
         </button>
       </div>
     </div>
@@ -725,7 +729,7 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
 
   if (collapsed) {
     return (
-      <aside className="no-print bg-[#F7F7F5] border border-[#E8E6E1] w-[52px] shrink-0 rounded-[26px] flex flex-col items-center py-3 gap-3 z-20">
+      <aside className="no-print bg-[#FAF8F4]/88 backdrop-blur-xl border border-[#E5E0D7] shadow-[0_12px_32px_-18px_rgba(21,21,20,0.16),inset_0_1px_0_rgba(255,255,255,0.9)] w-[52px] shrink-0 rounded-[26px] flex flex-col items-center py-3 gap-3 z-20">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -772,25 +776,25 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
       style={{
         width: `${dragging && dragStartRef.current ? dragStartRef.current.latestWidth : width}px`,
       }}
-      className={`no-print bg-[#F7F7F5] border border-[#E8E6E1] relative shrink-0 h-full rounded-[26px] flex flex-col overflow-hidden z-20 ${
+      className={`no-print bg-[#FAF8F4]/88 backdrop-blur-xl border border-[#E5E0D7] shadow-[0_16px_40px_-22px_rgba(21,21,20,0.18),inset_0_1px_0_rgba(255,255,255,0.92)] relative shrink-0 h-full rounded-[26px] flex flex-col overflow-hidden z-20 ${
         dragging ? "select-none" : "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
       }`}
     >
-      {/* 1. 暖灰白顶栏 */}
-      <div className="relative z-10 px-4 py-3 border-b border-[#EAE8E2] bg-[#F7F7F5] flex items-center justify-between gap-2 shrink-0">
+      {/* 1. 磨砂暖纸顶栏 */}
+      <div className="relative z-10 px-4 py-3 border-b border-[#E8E3DA] bg-gradient-to-b from-white/85 to-[#FAF8F4]/65 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <LiquidIcon name="copilot" size={34} />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-[13.5px] font-extrabold text-[#151514] truncate tracking-tight">
+              <span className="text-[13.5px] font-extrabold text-foreground truncate tracking-tight">
                 AI 研学总策划
               </span>
-              <span
-                className="w-2 h-2 rounded-full bg-[#10B981] shrink-0"
-                title="AI 研学总策划实时在线"
-              />
+              <span className="relative flex h-2 w-2 shrink-0" title="AI 研学总策划实时在线">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-50 motion-reduce:hidden" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#10B981]" />
+              </span>
             </div>
-            <p className="text-[10.5px] text-[#8C8A84] font-medium truncate">
+            <p className="text-[10.5px] text-muted-foreground font-medium truncate">
               说改就改 · 与右侧画布实时联动
             </p>
           </div>

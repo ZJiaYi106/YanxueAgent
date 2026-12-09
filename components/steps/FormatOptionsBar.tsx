@@ -23,7 +23,7 @@ export const DOC_FORMAT_OPTIONS: Array<{
     id: "docx",
     label: "Word (.docx)",
     desc: "正式排版文档",
-    icon: <FileText className="w-3.5 h-3.5 text-[#2563EB]" />,
+    icon: <FileText className="w-3.5 h-3.5 text-accent-foreground" strokeWidth={1.75} />,
   },
   {
     id: "pptx",
@@ -127,8 +127,8 @@ export function FormatOptionsBar({
                 <span
                   className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors shrink-0 ${
                     active
-                      ? "bg-[#2563EB] border-[#2563EB] text-white"
-                      : "bg-white border-slate-300 hover:border-[#2563EB]"
+                      ? "bg-primary border-primary text-primary-foreground"
+                      : "bg-background border-input hover:border-ring"
                   }`}
                 >
                   {active && <Check className="w-3 h-3 stroke-[3]" />}
@@ -158,8 +158,8 @@ export function FormatOptionsBar({
                     title={opt.desc}
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
                       active
-                        ? "bg-[#2563EB] text-white shadow-sm"
-                        : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-[#52524E] hover:text-foreground hover:bg-secondary"
                     }`}
                   >
                     {opt.icon}
@@ -174,7 +174,7 @@ export function FormatOptionsBar({
         {onChangePageCount && (
           <div className="flex items-center gap-1.5 shrink-0 sm:border-l sm:border-slate-200 sm:pl-3">
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600">
-              <Layers className="w-3.5 h-3.5 text-[#2563EB]" />
+              <Layers className="w-3.5 h-3.5 text-accent-foreground" strokeWidth={1.75} />
               页数：
             </span>
             <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 gap-0.5">
@@ -187,8 +187,8 @@ export function FormatOptionsBar({
                     onClick={() => onChangePageCount(num)}
                     className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
                       active
-                        ? "bg-[#2563EB] text-white shadow-sm"
-                        : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-[#52524E] hover:text-foreground hover:bg-secondary"
                     }`}
                   >
                     {num === 0 ? "自动" : `${num}页`}
@@ -216,7 +216,7 @@ export function FormatOptionsBar({
                     onChangePageCount(4);
                   }
                 }}
-                className="w-16 px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-mono text-slate-800 focus:border-[#2563EB] focus:outline-none"
+                className="w-16 px-2 py-1 rounded-lg border border-input bg-background text-[11px] font-mono text-foreground focus:border-ring focus:outline-none"
                 title="输入 4~60 之间的精准总页数，留空或 0 为智能自适应"
               />
               <span className="text-[11px] text-slate-500">页</span>

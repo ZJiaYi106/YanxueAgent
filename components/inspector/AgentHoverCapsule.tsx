@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   BrainCircuit,
   Database,
@@ -23,6 +23,10 @@ interface AgentHoverCapsuleProps {
 export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy = false }: AgentHoverCapsuleProps) {
   const currentStep = useProjectStore((s) => s.getCurrentProject().currentStep);
   const stepStatuses = useProjectStore((s) => s.getCurrentProject().stepStatuses);
+  const qweatherApiHost = useProjectStore((s) => s.settings.qweatherApiHost || "");
+  const qweatherApiKey = useProjectStore((s) => s.settings.qweatherApiKey || "");
+  const amapApiKey = useProjectStore((s) => s.settings.amapApiKey || "");
+  const ragBaseUrl = useProjectStore((s) => s.settings.ragBaseUrl || "");
   const completedSteps = useMemo(
     () => Object.values(stepStatuses).filter((s) => s === "done").length,
     [stepStatuses]
@@ -30,6 +34,52 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
 
   // 严格绑定在胶囊自身：鼠标移入立即弹出，鼠标移开胶囊立刻收回（产品设计如此）
   const [hovered, setHovered] = useState(false);
+
+  // 动态读取后端真实供应商数量、已注册/可用工具数与各连接器真实就绪态（不写死静态数字或假绿灯）
+  const [agentMeta, setAgentMeta] = useState<{
+    supplierCount: number | null;
+    toolCount: number | null;
+    readyToolCount: number | null;
+    connectors: Array<{ id: string; name: string; status: "configured" | "unconfigured" | "error"; detail: string }>;
+    mcpHealth: "all_ready" | "partial" | "error" | "loading";
+  }>({
+    supplierCount: null,
+    toolCount: null,
+    readyToolCount: null,
+    connectors: [],
+    mcpHealth: "loading",
+  });
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/agent/meta", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        settings: { qweatherApiHost, qweatherApiKey, amapApiKey, ragBaseUrl },
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setAgentMeta({
+          supplierCount: typeof data.supplierCount === "number" ? data.supplierCount : null,
+          toolCount: typeof data.toolCount === "number" ? data.toolCount : null,
+          readyToolCount: typeof data.readyToolCount === "number" ? data.readyToolCount : null,
+          connectors: Array.isArray(data.connectors) ? data.connectors : [],
+          mcpHealth:
+            data.mcpHealth === "all_ready" || data.mcpHealth === "partial" || data.mcpHealth === "error"
+              ? data.mcpHealth
+              : "partial",
+        });
+      })
+      .catch(() => {
+        // 保持加载态，不编造假数字
+      });
+    return () => {
+      active = false;
+    };
+  }, [qweatherApiHost, qweatherApiKey, amapApiKey, ragBaseUrl]);
 
   // 仅在展开悬浮窗或步骤状态变化时拉取完整详情，避免流式打字每 55ms 重算整棵任务树与记忆
   const stats = useMemo(() => {
@@ -56,7 +106,7 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
     const reflectionScore =
       project.review?.score ??
       project.reflectionLogs[0]?.score ??
-      (doneSubtasks >= 3 ? 96 : 0);
+      null;
 
     return {
       doneSubtasks,
@@ -105,17 +155,17 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
           />
         </span>
 
-        <span className="hidden lg:inline text-[#151514] font-semibold text-[11px] whitespace-nowrap">
+        <span className="hidden 2xl:inline text-[#151514] font-semibold text-[11px] whitespace-nowrap">
           {isBusy ? "推理中" : "6模块就绪"}
         </span>
 
-        <span className="hidden lg:inline text-[#DDDAD4]">|</span>
+        <span className="hidden 2xl:inline text-[#DDDAD4]">|</span>
 
-        <span className="hidden sm:inline text-[#52524E] font-bold font-mono text-[11px] whitespace-nowrap">
+        <span className="hidden 2xl:inline text-[#52524E] font-bold font-mono text-[11px] whitespace-nowrap">
           Step {currentStep}/6
         </span>
 
-        <span className="hidden sm:inline text-[#DDDAD4]">|</span>
+        <span className="hidden 2xl:inline text-[#DDDAD4]">|</span>
 
         {/* 迷你进度圆环 */}
         <div className="flex items-center gap-1">
@@ -162,7 +212,9 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
               </span>
             </div>
             <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FFF9EE] text-[#B45309] border border-[#F5D7A4]">
-              供应商库：24 家真实单位
+              {agentMeta.supplierCount !== null
+                ? `供应商库：${agentMeta.supplierCount} 家真实单位`
+                : "供应商库已接入"}
             </span>
           </div>
 
@@ -278,7 +330,11 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
                   </span>
                   <span className="text-[10px] font-mono text-[#B45309] font-bold">{stats.toolCalls}次</span>
                 </div>
-                <div className="text-[10px] text-[#78716C]">6项注册工具就绪</div>
+                <div className="text-[10px] text-[#78716C]">
+                  {agentMeta.toolCount !== null && agentMeta.readyToolCount !== null
+                    ? `${agentMeta.readyToolCount}/${agentMeta.toolCount}项真实工具就绪`
+                    : "真实工具加载中"}
+                </div>
                 <div className="h-1.5 w-full rounded-full bg-[#EFECE6] overflow-hidden">
                   <div
                     className="h-full bg-[#D97706] rounded-full transition-all duration-500"
@@ -294,12 +350,39 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
                     <Network className="w-3 h-3 text-[#047857]" />
                     5. MCP 层
                   </span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      agentMeta.mcpHealth === "all_ready"
+                        ? "bg-[#10B981]"
+                        : agentMeta.mcpHealth === "error"
+                        ? "bg-[#EF4444]"
+                        : "bg-[#D97706]"
+                    }`}
+                  />
                 </div>
-                <div className="text-[10px] text-[#78716C]">真实供应商 · 研学智库 · 气象</div>
-                <div className="flex items-center gap-1">
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] font-semibold">
-                    Registry已挂载
+                <div className="text-[10px] text-[#78716C] leading-snug">
+                  {agentMeta.connectors.length > 0
+                    ? agentMeta.connectors
+                        .filter((c) => c.status === "configured")
+                        .map((c) => c.name)
+                        .join(" · ") || "待配置连接器"
+                    : "检测连接器..."}
+                </div>
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span
+                    className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
+                      agentMeta.mcpHealth === "all_ready"
+                        ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]"
+                        : agentMeta.mcpHealth === "error"
+                        ? "bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]"
+                        : "bg-[#FFF9EE] border-[#F5D7A4] text-[#B45309]"
+                    }`}
+                  >
+                    {agentMeta.mcpHealth === "all_ready"
+                      ? "全部4源已就绪"
+                      : agentMeta.mcpHealth === "error"
+                      ? "部分连接异常"
+                      : `${agentMeta.connectors.filter((c) => c.status === "configured").length}/${agentMeta.connectors.length || 4}源已配置`}
                   </span>
                 </div>
               </div>
@@ -333,7 +416,9 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
               </div>
               <div className="text-right shrink-0">
                 <div className="text-sm font-bold font-mono text-[#047857]">
-                  {stats.reflectionScore > 0 ? `${stats.reflectionScore}分` : "待触发"}
+                  {stats.reflectionScore !== null && stats.reflectionScore > 0
+                    ? `${stats.reflectionScore}分`
+                    : "待质检"}
                 </div>
                 <div className="text-[10px] text-[#8C8A84]">最多2轮自修复</div>
               </div>

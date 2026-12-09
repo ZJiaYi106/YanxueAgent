@@ -31,6 +31,7 @@ interface TopHeaderProps {
   onNewProject: () => void;
   onOpenHistory: () => void;
   onOpenRagKnowledge?: () => void;
+  onOpenDigitalStudio?: () => void;
   onOpenWorkBuddy: () => void;
   onOpenSettings: () => void;
   chatCollapsed?: boolean;
@@ -47,6 +48,7 @@ export const TopHeader = React.memo(function TopHeader({
   onNewProject,
   onOpenHistory,
   onOpenRagKnowledge,
+  onOpenDigitalStudio,
   onOpenWorkBuddy,
   onOpenSettings,
   chatCollapsed = false,
@@ -225,12 +227,12 @@ export const TopHeader = React.memo(function TopHeader({
 
   return (
     <header className="no-print shrink-0 z-30 select-none px-3 pt-2.5 pb-1.5 space-y-2">
-      {/* 第一层：暖白极简顶栏（不可设 overflow-hidden，确保右侧 Agent 架构悬浮面板完整展开不裁切） */}
-      <div className="liquid-glass rounded-[22px] h-[52px] px-3 sm:px-4 flex items-center justify-between gap-2 overflow-visible">
+      {/* 第一层：暖白磨砂顶栏（z-40 确保展开的 Agent 架构悬浮面板永远压在下方六步 Dock 之上） */}
+      <div className="relative z-40 liquid-glass rounded-[22px] h-[52px] px-3 sm:px-4 flex items-center justify-between gap-2 overflow-visible">
         <div aria-hidden="true" className="liquid-refract-backdrop opacity-55" />
 
-        {/* 左侧：侧栏开关 + 定制青粉水晶品牌图标 + 项目名称 + 核心动作胶囊 */}
-        <div className="relative z-10 flex items-center gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+        {/* 左侧：侧栏开关 + 品牌图标 + 项目名称 + 核心动作胶囊 */}
+        <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           {onToggleChat && (
             <button
               type="button"
@@ -244,7 +246,7 @@ export const TopHeader = React.memo(function TopHeader({
             </button>
           )}
 
-          <div className="group flex items-center gap-2.5 shrink-0 pr-0.5">
+          <div className="group flex items-center gap-2 shrink-0 pr-0.5">
             <span className="transition-transform duration-300 ease-out group-hover:-translate-y-px group-hover:rotate-[-4deg]">
               <LiquidIcon name="brand" size={32} />
             </span>
@@ -257,7 +259,7 @@ export const TopHeader = React.memo(function TopHeader({
                   Agent
                 </span>
               </div>
-              <span className="hidden sm:inline text-[8.5px] font-medium tracking-[0.24em] text-[#A8A49B] uppercase mt-[3px]">
+              <span className="hidden sm:inline text-[8.5px] font-medium tracking-[0.2em] text-[#A8A49B] uppercase mt-[3px]">
                 Study Tour Studio
               </span>
             </div>
@@ -272,7 +274,7 @@ export const TopHeader = React.memo(function TopHeader({
               onBlur={saveName}
               onKeyDown={(e) => e.key === "Enter" && saveName()}
               autoFocus
-              className="px-3 py-1 text-xs font-semibold rounded-full bg-white border border-[#E6B873] text-[#151514] focus:outline-none w-48 shadow-sm"
+              className="px-3 py-1 text-xs font-semibold rounded-full bg-white border border-[#E6B873] text-[#151514] focus:outline-none w-44 shrink-0 shadow-sm"
             />
           ) : (
             <button
@@ -280,16 +282,16 @@ export const TopHeader = React.memo(function TopHeader({
                 setDraft(projectName);
                 setEditing(true);
               }}
-              className="hidden xl:flex group items-center gap-1.5 text-sm font-semibold text-[#151514] hover:text-[#B45309] min-w-0 max-w-[165px] 2xl:max-w-[230px]"
+              className="hidden xl:inline-flex group items-center gap-1.5 px-2.5 py-1 rounded-full text-[13px] font-semibold text-foreground hover:bg-accent hover:text-accent-foreground transition-colors shrink-0 max-w-[148px] 2xl:max-w-[210px]"
               title={`点击重命名项目：${projectName}`}
             >
               <span className="truncate">{projectName}</span>
-              <Pencil className="w-3.5 h-3.5 text-[#A8A29E] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+              <Pencil className="w-3 h-3 text-[#A8A29E] group-hover:text-accent-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
             </button>
           )}
 
           {projectStatus === "archived" && (
-            <span className="hidden xl:inline text-[11px] px-2.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] font-semibold shrink-0">
+            <span className="hidden 2xl:inline text-[11px] px-2.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] font-semibold shrink-0">
               已归档
             </span>
           )}
@@ -305,7 +307,7 @@ export const TopHeader = React.memo(function TopHeader({
 
             <button
               onClick={onOpenHistory}
-              className="liquid-btn-ghost inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
+              className="liquid-btn-ghost inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
               title="切换历史研学项目或查阅归档记录"
             >
               <FolderKanban className="w-3.5 h-3.5 text-[#52524E] shrink-0" />
@@ -319,7 +321,7 @@ export const TopHeader = React.memo(function TopHeader({
 
             <button
               onClick={onOpenWorkBuddy}
-              className="liquid-btn-ghost inline-flex items-center gap-1.5 h-8 pl-1.5 pr-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
+              className="liquid-btn-ghost inline-flex items-center gap-1.5 h-8 pl-1.5 pr-2.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
               title="主动提交当前项目给 WorkBuddy 生成，并实时回显其产物"
             >
               <LiquidIcon name="workbuddy" size={22} />
@@ -348,7 +350,7 @@ export const TopHeader = React.memo(function TopHeader({
             {onOpenRagKnowledge && (
               <button
                 onClick={onOpenRagKnowledge}
-                className="liquid-btn-ghost inline-flex items-center gap-1.5 h-8 pl-1.5 pr-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
+                className="liquid-btn-ghost inline-flex items-center gap-1.5 h-8 pl-1.5 pr-2.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
                 title="查看智学知识库（rag.dntai.online）与研学Agent 双擎实时协同视图"
               >
                 <LiquidIcon name="knowledge" size={22} />
@@ -361,27 +363,28 @@ export const TopHeader = React.memo(function TopHeader({
           </div>
         </div>
 
-        {/* 右侧：Agent 架构悬停胶囊 + 设置按钮 */}
-        <div className="relative z-30 flex items-center gap-2 shrink-0">
+        {/* 右侧：Agent 架构悬停胶囊 + 设置按钮 + 一体化用户胶囊 */}
+        <div className="relative z-30 flex items-center gap-1.5 shrink-0">
           <div className="shrink-0">
             <AgentHoverCapsule isBusy={isBusy} busyLabel={busyLabel} />
           </div>
 
           <button
             onClick={onOpenSettings}
-            className="liquid-btn-ghost inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
+            className="liquid-btn-ghost inline-flex items-center justify-center gap-1.5 h-8 w-8 2xl:w-auto 2xl:px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
             title="系统参数设置"
+            aria-label="系统参数设置"
           >
             <Settings className="w-3.5 h-3.5 text-[#52524E] shrink-0" />
-            <span className="hidden md:inline">设置</span>
+            <span className="hidden 2xl:inline">设置</span>
           </button>
 
           <UserMenu />
         </div>
       </div>
 
-      {/* 第二层：六步工作流 Dock 胶囊 */}
-      <div className="flex justify-center">
+      {/* 第二层：六步工作流 Dock 胶囊 + 右侧「数字协作工坊」像素实景入口 */}
+      <div className="relative z-10 flex items-center justify-center gap-2">
         <nav
           ref={navRef}
           aria-label="研学六步工作流"
@@ -389,7 +392,7 @@ export const TopHeader = React.memo(function TopHeader({
         >
           <div aria-hidden="true" className="liquid-refract-backdrop opacity-65" />
 
-          {/* 液态弹性黑色选中滑块：先滑动 → 挤压 → 膨胀落位 */}
+          {/* 液态弹性陶土渐变选中滑块：先滑动 → 挤压 → 膨胀落位 */}
           {indicatorRect && (
             <div
               ref={indicatorRef}
@@ -400,7 +403,7 @@ export const TopHeader = React.memo(function TopHeader({
                 width: `${indicatorRect.width}px`,
                 height: `${indicatorRect.height}px`,
               }}
-              className="pointer-events-none absolute z-[15] rounded-full bg-[#B85A2B] shadow-[0_3px_10px_rgba(184,90,43,0.32),inset_0_1px_0_rgba(255,255,255,0.2)] will-change-transform origin-center"
+              className="pointer-events-none absolute z-[15] rounded-full bg-gradient-to-b from-[#C86634] to-[#AD5023] shadow-[0_6px_16px_-4px_rgba(184,90,43,0.44),inset_0_1px_0_rgba(255,242,226,0.34)] will-change-transform origin-center"
             />
           )}
 
@@ -452,11 +455,11 @@ export const TopHeader = React.memo(function TopHeader({
                   <div className="relative z-10 hidden md:flex items-center px-0.5 shrink-0">
                     {isDone &&
                     (stepStatuses[WORKFLOW_STEPS[idx + 1].id] || "todo") !== "todo" ? (
-                      <div className="w-4 lg:w-6 h-[2px] rounded-full bg-[#D6D3CD]" />
+                      <div className="w-4 lg:w-6 h-[2px] rounded-full bg-gradient-to-r from-[#10B981]/75 to-[#D97706]/65" />
                     ) : (
                       <ChevronRight
                         className={`w-3.5 h-3.5 ${
-                          isActive || isDone ? "text-[#78716C]" : "text-[#D6D3CD]"
+                          isActive || isDone ? "text-[#9A7B56]" : "text-[#CBC6BC]"
                         }`}
                       />
                     )}
@@ -466,6 +469,48 @@ export const TopHeader = React.memo(function TopHeader({
             );
           })}
         </nav>
+
+        {/* 六步 Dock 右侧留白黄金位：研学数字协作工坊实时入口胶囊 */}
+        {onOpenDigitalStudio && (
+          <button
+            type="button"
+            onClick={onOpenDigitalStudio}
+            className="group xl:absolute xl:right-0 inline-flex items-center gap-2 h-[42px] pl-2 pr-3.5 rounded-full bg-[#243730] hover:bg-[#2D453C] border border-[#3C584D] text-[#F5FAF7] shadow-[0_10px_24px_-12px_rgba(25,38,33,0.52),inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-200 hover:-translate-y-[1px] shrink-0"
+            title="打开 2D 像素风「研学数字协作工坊」实时查看各 Agent 工位协作与交接"
+          >
+            {/* 迷你像素机器人徽章图标 */}
+            <span className="w-7 h-7 rounded-full bg-[#192621] border border-[#446357] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" style={{ imageRendering: "pixelated" }}>
+                <rect x="7" y="1" width="2" height="2" fill="#E8A34D" />
+                <rect x="3" y="3" width="10" height="7" rx="1" fill="#C86634" />
+                <rect x="4" y="5" width="8" height="4" fill="#1F2E28" />
+                <rect x="5" y="6" width="2" height="2" fill="#72D6A8" />
+                <rect x="9" y="6" width="2" height="2" fill="#72D6A8" />
+                <rect x="4" y="11" width="8" height="3" fill="#E8A34D" />
+                <rect x="5" y="14" width="2" height="1.5" fill="#9BB5A8" />
+                <rect x="9" y="14" width="2" height="1.5" fill="#9BB5A8" />
+              </svg>
+            </span>
+
+            <div className="flex flex-col items-start leading-none text-left">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11.5px] font-bold tracking-tight text-[#FAF6EC] whitespace-nowrap">
+                  数字协作工坊
+                </span>
+                <span className="px-1.5 py-[1px] rounded-full bg-[#E8A34D]/20 border border-[#E8A34D]/55 text-[#F8C87A] text-[9px] font-bold leading-tight whitespace-nowrap">
+                  试验品
+                </span>
+              </div>
+              <span className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-mono text-[#A6C4B5] whitespace-nowrap">
+                <span className="relative flex h-1.5 w-1.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-65 motion-reduce:hidden" />
+                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
+                </span>
+                {isBusy || workBuddyActiveJobs > 0 ? "LIVE 协作中" : "8位专员在线"}
+              </span>
+            </div>
+          </button>
+        )}
       </div>
     </header>
   );
