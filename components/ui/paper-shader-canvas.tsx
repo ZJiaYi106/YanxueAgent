@@ -203,12 +203,17 @@ export function PaperShaderCanvas({
     let rafId = 0;
     let visible = true;
     let hidden = typeof document !== "undefined" && document.hidden;
+    let scrolling = false;
+    let scrollIdleTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastDrawMs = 0;
     const startTs = performance.now();
+    // 柔和宣纸渐变无需全像素 120Hz 重绘：0.35× 分辨率（线性放大更细腻）+ 15fps 节流，
+    // 将背景着色器 GPU 负载降低 ~144 倍，同时避免每帧驱动顶栏 backdrop-filter 重算，把 120Hz 算力全留给 UI 滑动
+    const FRAME_INTERVAL_MS = 66;
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
-      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      const w = Math.max(120, Math.min(640, Math.floor(canvas.clientWidth * 0.35)));
+      const h = Math.max(80, Math.min(360, Math.floor(canvas.clientHeight * 0.35)));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -217,7 +222,6 @@ export function PaperShaderCanvas({
     };
 
     const drawFrame = (now: number) => {
-      resize();
       gl.useProgram(program);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.enableVertexAttribArray(aPos);
@@ -233,21 +237,41 @@ export function PaperShaderCanvas({
       gl.uniform3fv(uC3, palette[3]);
 
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+      lastDrawMs = now;
     };
 
     const tick = (now: number) => {
       rafId = 0;
-      if (!visible || hidden) return;
-      drawFrame(now);
+      if (!visible || hidden || scrolling) return;
+      if (now - lastDrawMs >= FRAME_INTERVAL_MS) {
+        drawFrame(now);
+      }
       if (effectiveSpeed > 0) {
         rafId = requestAnimationFrame(tick);
       }
     };
 
     const schedule = () => {
-      if (!rafId && visible && !hidden) {
+      if (!rafId && visible && !hidden && !scrolling) {
         rafId = requestAnimationFrame(tick);
       }
+    };
+
+    // 滚动期间瞬时暂停背景着色器重绘，确保滚动阶段 100% 满帧 120Hz
+    const onScrollActivity = () => {
+      if (!scrolling) {
+        scrolling = true;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      }
+      if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
+      scrollIdleTimer = setTimeout(() => {
+        scrollIdleTimer = null;
+        scrolling = false;
+        if (effectiveSpeed > 0) schedule();
+      }, 180);
     };
 
     const onVisibility = () => {
@@ -275,19 +299,31 @@ export function PaperShaderCanvas({
       io.observe(canvas);
     }
 
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => drawFrame(performance.now())) : null;
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            resize();
+            drawFrame(performance.now());
+          })
+        : null;
     ro?.observe(canvas);
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("wheel", onScrollActivity, { passive: true });
+    window.addEventListener("touchmove", onScrollActivity, { passive: true });
 
-    // 渲染首帧并按需启动柔和动画循环
+    // 初始化尺寸并渲染首帧，彻底消除逐帧 layout 读取
+    resize();
     drawFrame(performance.now());
     if (effectiveSpeed > 0) schedule();
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
       io?.disconnect();
       ro?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("wheel", onScrollActivity);
+      window.removeEventListener("touchmove", onScrollActivity);
       gl.deleteBuffer(buf);
       gl.deleteProgram(program);
       gl.deleteShader(vs);

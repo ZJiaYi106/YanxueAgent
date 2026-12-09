@@ -345,6 +345,7 @@ function buildReferenceSectionLines(
 function buildVisualRemodelSectionLines(params: {
   visualAssets: GeneratedVisualAsset[];
   imageModel: string;
+  imageWarning?: string;
   layoutMode: PageLayoutMode;
   pageCount: number;
   days: number;
@@ -360,6 +361,7 @@ function buildVisualRemodelSectionLines(params: {
   const {
     visualAssets,
     imageModel,
+    imageWarning = "",
     layoutMode,
     pageCount,
     days,
@@ -377,25 +379,36 @@ function buildVisualRemodelSectionLines(params: {
   const isLandscape = layoutSpec.isLandscape;
   const handbookPureVectorMode = isHandbookTarget && visualAssets.length === 0;
   const handbookPrintHybridMode = isHandbookTarget && visualAssets.length > 0;
+  const proposalVectorFallbackMode = !isHandbookTarget && visualAssets.length === 0;
   const lines: string[] = [
     "",
     `## 七、内容保真与 ${
       handbookPureVectorMode
         ? "印刷矢量排版"
+        : proposalVectorFallbackMode
+        ? "定制 SVG 主题插画 × 矢量视觉组件排版"
         : handbookPrintHybridMode
         ? "高清场景配图 × 印刷混合排版"
         : `${imageModel} 全页视觉重塑`
     }规范（最高优先级，必须逐条执行！）`,
     isLockedProposalPpt && !hasCustomStructureOverride
-      ? `> **本次为「研学方案 PPT 四段式标准结构 × ${imageModel} 全页视觉重塑」**：严格遵循【首页封面 → 课程背景与项目概览 → 具体安排（${
-          days === 1 ? "按小时时段与活动站点讲" : "按天逐天展开讲"
-        }）→ 总结与收尾】，做到**每一页都有专属 \`${imageModel}\` 配图（零复用、零素页）**、真正复刻知识库标杆样板的杂志呼吸感，同时完整保留本项目所有真实行程、课程活动、日期人数与预算亮点！`
+      ? proposalVectorFallbackMode
+        ? `> **本次为「研学方案 PPT 四段式标准结构 × 定制 SVG 主题插画与矢量视觉组件」模式**：严格遵循【首页封面 → 课程背景与项目概览 → 具体安排（${
+            days === 1 ? "按小时时段与活动站点讲" : "按天逐天展开讲"
+          }）→ 总结与收尾】。当前外部实拍生图未启用或暂不可用，**严禁生成光秃秃的纯色/纯文字素页**——必须逐页绘制贴合研学主题的定制 SVG 插画、专属图标、时间轴、路线图与数据可视化组件，保持高级杂志呼吸感并完整保留本项目所有真实细节！`
+        : `> **本次为「研学方案 PPT 四段式标准结构 × ${imageModel} 全页视觉重塑」**：严格遵循【首页封面 → 课程背景与项目概览 → 具体安排（${
+            days === 1 ? "按小时时段与活动站点讲" : "按天逐天展开讲"
+          }）→ 总结与收尾】，做到**每一页都有专属 \`${imageModel}\` 配图（零复用、零素页）**、真正复刻知识库标杆样板的杂志呼吸感，同时完整保留本项目所有真实行程、课程活动、日期人数与预算亮点！`
       : visualRemodel
-      ? `> **本次为「${imageModel} 全页视觉重塑 + 100% 内容完整保真」专项任务**：每一页都要经过专属配图与杂志画报级组件重塑（零复用、零纯字素页），且原底稿中的核心业务细节、行程与数据必须完整保留！`
+      ? proposalVectorFallbackMode
+        ? `> **本次为「定制 SVG 主题插画 + 矢量视觉组件重塑 + 100% 内容完整保真」专项任务**：每一页都必须配备专属 SVG 主题插画、图标组件或数据可视化图表（严禁纯字素页），且原底稿中的核心业务细节、行程与数据必须完整保留！`
+        : `> **本次为「${imageModel} 全页视觉重塑 + 100% 内容完整保真」专项任务**：每一页都要经过专属配图与杂志画报级组件重塑（零复用、零纯字素页），且原底稿中的核心业务细节、行程与数据必须完整保留！`
       : handbookPrintHybridMode
       ? `> **本次为「高清场景配图 × 可编辑矢量文字图形 + 100% 内容完整保真」印刷混合手册生成任务**：必须保留最初高质量场景配图的视觉氛围、渐变遮罩与杂志画报级审美；同时让标题、正文、表格、路线、图标全部保持可编辑矢量对象，绝不能退化成单调方块拼贴！`
       : handbookPureVectorMode
       ? `> **本次为「印刷矢量优先 + 100% 内容完整保真」手册生成任务**：每一页都要用可编辑文字、原生形状、线条、矢量图标与清晰信息组件完成杂志级排版；严禁依赖整页 AI 位图，同时完整保留原底稿核心业务细节、行程与数据！`
+      : proposalVectorFallbackMode
+      ? `> **高审美 + 完整信息量双达标要求（矢量插画与组件版）**：严禁做成“纯色底+纯文字”或“大段文字+单调表格”的素页！每一页都必须融合定制 SVG 主题插画、专属图标与创意可视化信息组件。`
       : `> **高审美 + 完整信息量双达标要求**：严禁做成“只有纯文字+大表格+单一红米金配色”的单调文档！必须融合下方全部 \`${imageModel}\` 全页专属配图、多元配色与创意可视化组件。`,
     "",
     `### 1. 自然中文文案红线（标题与栏目名先过关，再排版）`,
@@ -436,6 +449,8 @@ function buildVisualRemodelSectionLines(params: {
     "",
     handbookPureVectorMode
       ? `### 3. 印刷矢量视觉组件规范（零位图背景、零栅格化文字、全元素可编辑）`
+      : proposalVectorFallbackMode
+      ? `### 3. 定制 SVG 主题插画与矢量视觉组件规范（零空洞素页铁律！）`
       : handbookPrintHybridMode
       ? `### 3. 高清场景配图清单与印刷混合排版规范（共 ${visualAssets.length} 张专属视觉图 — 场景氛围拉满、文字矢量保真！）`
       : `### 3. ${imageModel} 真实纪实实拍多图清单（共 ${visualAssets.length} 张完全互不重复的高清实拍图 — 一页 2~3 图、零复用、零漫画风！）`
@@ -488,9 +503,23 @@ function buildVisualRemodelSectionLines(params: {
     });
   } else {
     lines.push(
-      isHandbookTarget
-        ? `- **当前采用印刷矢量优先模式（未使用外部位图生图）**：严禁自行调用外部生图或塞入低清 PNG/JPG 背景；必须使用 PPT 原生 \`addShape/addText/addTable\`、CSS 矢量色块、inline SVG 图标/地图/流程图与可编辑文字完成全部视觉表达。若输出 PPTX，视觉元素必须可在 PowerPoint 中继续编辑；若输出 PDF/HTML，SVG 必须以矢量方式保留。`
-        : `- 当前未开启外部生图，请保持统一暖纸白底色与克制极简排版。`
+      ...(isHandbookTarget
+        ? [
+            `- **当前采用印刷矢量优先模式（未使用外部位图生图）**：严禁自行调用外部生图或塞入低清 PNG/JPG 背景；必须使用 PPT 原生 \`addShape/addText/addTable\`、CSS 矢量色块、inline SVG 图标/地图/流程图与可编辑文字完成全部视觉表达。若输出 PPTX，视觉元素必须可在 PowerPoint 中继续编辑；若输出 PDF/HTML，SVG 必须以矢量方式保留。`,
+          ]
+        : [
+            `- **当前采用「定制 SVG 主题插画 + 矢量视觉组件」降级精排模式**${
+              imageWarning ? `（外部实拍生图暂未就绪：${imageWarning}）` : "（当前未开启外部实拍生图）"
+            }：**⛔ 绝对禁止生成“纯深色底+纯文字”或“白底+密字”的光秃秃素页！**`,
+            `- **必须用工作区已安装的 \`sharp\` 批量渲染 2x 高清定制 SVG 插画与图标并嵌入（PPTX 嵌入 PNG buffer / HTML 直接内联 SVG）**：`,
+            `  - 例如在 Node 脚本中用 \`const png = await sharp(Buffer.from(svgMarkup)).png().toBuffer(); slide.addImage({ data: "image/png;base64," + png.toString("base64"), x, y, w, h });\`，严禁依赖外网图片链接，也严禁在 CLI 内调用耗时外部生图工具。`,
+            `- **全套每页必配专属视觉锚点（至少 1 处主题插画 / 线性图标组 / 信息图组件）**：`,
+            `  1. **封面（P01）与封底（末页）**：严禁做整页光秃秃的纯深色矩形！左侧保留大标题与项目信息安全区，右侧/底部必须叠加定制的主题 SVG 矢量主视觉插画（紧扣「${theme || "研学实践"}」意象：如劳动/农耕=梯田温室、麦穗幼苗与暖阳徽章；科技=轨道卫星、芯片回路与望远镜；红色=纪念馆门廊与飘扬旗帜；自然/历史=山峦、书卷、古建飞檐）+ 柔和几何层次与装饰徽标。`,
+            `  2. **项目概览 / 课程体系页**：必须配齐 **KPI 指标卡片（带专属 SVG 小图标）**、**学段/课程能力雷达或矩阵图**、以及清晰的双栏/三栏卡片布局。`,
+            `  3. **行程与活动站页**：必须绘制 **横向/纵向时间轴节点带**、**每站主题 SVG 场景小插画/图标**、**观察任务卡片**与**路线流向示意**，相邻页面交替版式，拒绝重复堆文字。`,
+            `  4. **随身物料 / 天气风控 / 安全保障 / 费用预算页**：必须为每项核心物料绘制对应 SVG 图标（如手册、水壶、帽子、暖手宝等）、为天气温度与风险绘制温度/盾牌仪表视觉卡、为费用明细绘制横向占比条形图或结构化明细卡。`,
+            `- **图形安全区铁律**：所有 SVG 插画与矢量组件采用现代杂志扁平/微质感风格，与文字框保持清晰安全间距（绝不压字、不画低幼方块楼群、不堆砌杂乱噪点）。`,
+          ])
     );
   }
 
@@ -515,30 +544,42 @@ function buildVisualRemodelSectionLines(params: {
     "",
     `### 4. 后台锁死的统一配色与一页多图杂志版式铁律（除非用户另有要求，严禁违背！）`,
     `- **【配色统一红线 — 彻底根治一会儿深蓝一会儿黑底的割裂感！】**：`,
-    isHandbookTarget && visualAssets.length === 0
-      ? `  - 封面（P01）和封底（末页）可使用全出血矢量色块、几何插画与柔和护眼遮罩（\`${palette.coverOverlay}\`），**所有内页（P02 至倒数第 2 页）必须 100% 统一采用温暖米白纸感底色 \`${palette.interiorBg}\`**！`
+    (isHandbookTarget || proposalVectorFallbackMode) && visualAssets.length === 0
+      ? `  - 封面（P01）和封底（末页）可使用全出血矢量色块、定制 SVG 主题主视觉插画与柔和护眼遮罩（\`${palette.coverOverlay}\`），**所有内页（P02 至倒数第 2 页）必须 100% 统一采用温暖米白纸感底色 \`${palette.interiorBg}\`**！`
       : `  - 除封面（P01）和封底（末页）允许全出血摄影大图 + 柔和深色护眼遮罩（\`${palette.coverOverlay}\`）外，**所有内页（P02 至倒数第 2 页）必须 100% 统一采用温暖米白纸感底色 \`${palette.interiorBg}\`**！`,
     `  - **⛔ 严禁硬切涂层分界线**：在封面/头图上加护眼遮罩时，严禁叠放两块不同透明度的直角纯色半透明矩形（会在人物脸上切出刺眼横线/竖线）！若必须用 pptxgenjs，请仅放单层均匀薄罩（透明度建议≤35%），或用带透明渐变的平滑遮罩；**严禁用多根竖条/横条拼接模拟渐变——会产生条纹灾难**，系统也会在落盘后自动升级为原生 OOXML 平滑渐变。`,
     `  - **全套严格锁定单一色彩家族（${palette.themeLabel}）**：主标题与正文 \`${palette.inkPrimary}\`、辅助说明 \`${palette.inkSecondary}\`、主强调色 \`${palette.accentPrimary}\`（顶部短横线、时间段、左栏装饰细线）、次强调色 \`${palette.accentSecondary}\`（要点小圆点、编号、右栏细线）、细分隔线 \`${palette.hairlineBorder}\`；`,
     `  - **⛔ 严禁在内页出现整页深蓝/纯黑底色页！⛔ 严禁在浅色内页下方塞入黑色/深蓝大矩形色块！** 所有内页保持干净统一的暖纸白阅读质感。`,
     isLockedProposalPpt && !hasCustomStructureOverride
+      ? proposalVectorFallbackMode
+        ? [
+            `- **【矢量插画 × 信息组件 3 大标杆版式轮换（相邻两页严禁重复同一版式！）】**：`,
+            `  1. **版式 A · 左侧定制主题 SVG 插画卡 + 右侧暖纸白编号要点**：左侧 44% 柔和圆角画框内置 \`sharp\` 渲染的 2x 主题场景 SVG 插画与时间/地点徽标；右侧 52% 顶部短横线 + 强调色时间段 + 26pt 粗体主标题 + 3 条彩色圆点要点。`,
+            `  2. **版式 B · 顶部横向时间轴/路线节点带 + 下方 2~3 栏图标任务卡**：顶部标题 + 横向流程节点条；下方 2~3 张轻边框暖白卡片，每张卡片顶部配专属 SVG 图标、强调色短细线与精炼活动细节。`,
+            `  3. **版式 C · 左侧步骤/核心数据 KPI + 右侧可视化图表/物料图标矩阵**：左 40% 核心数据大字与简明说明；右 56% 定制 SVG 图标矩阵（物料/安全/课程模块）或横向比例条形图（预算/时长）。`,
+            `  4. **封面（P01）& 封底（末页）**：深色主题底或暖纸白杂志构图 + 右侧大型定制主题 SVG 主题插画 + 简洁大标题、学校/日期信息与核心数据徽章（绝不留大片空洞纯色）。`,
+          ].join("\n")
+        : [
+            `- **【一页多图 3 大标杆拼贴版式轮换（相邻两页严禁重复同一版式！）】**：`,
+            `  1. **版式 A · 左侧 2 张上下拼贴 + 右侧暖纸白极简文案（\`split_2_vertical\`）**：左侧 55% 宽上下紧凑排布 2 张实拍图（间距 0.08 in）；右侧 45% 暖纸白底 \`${palette.interiorBg}\`，顶部 0.45 in 短横线 + 强调色时间段 + 26pt 粗体主标题 + 3 条彩色圆点简明要点（每条 1 句加粗标题 + 1 行短说明，零矩形外框！）。`,
+            `  2. **版式 B · 顶部主标题 + 中部横排 3 张等宽实拍图 + 底部双栏细线说明（\`strip_3_horizontal\`）**：整页暖纸白底 \`${palette.interiorBg}\`；顶部短横线眉标 + 26pt 粗体主标题；中部横向并列 3 张等宽同高实拍图（间距 0.16 in）；底部左右 2 栏（每栏顶部 2pt 强调色细横线 + 加粗时间/小标题 + 2 行精炼正文，零黑底框！）。`,
+            `  3. **版式 C · 左侧编号步骤 + 右侧「上 1 宽图 + 下 2 方图」3 图拼贴（\`collage_1_top_2_bottom\`）**：整页暖纸白底 \`${palette.interiorBg}\`；左 38% 顶部短横线 + 强调色时间 + 26pt 粗体主标题 + \`01 / 02 / 03\` 编号步骤（细灰分隔线，无厚重边框）；右 58% 上方 1 张横向实拍大图 + 下方 2 张等宽并列方图（间距 0.10 in）。`,
+            `  4. **封面（P01）& 封底（末页）（\`hero_fullbleed\`）**：全出血实拍摄影大片铺满画幅 + 左侧柔和渐变遮罩 + 简洁大标题与学校/日期信息。`,
+          ].join("\n")
+      : proposalVectorFallbackMode
       ? [
-          `- **【一页多图 3 大标杆拼贴版式轮换（相邻两页严禁重复同一版式！）】**：`,
-          `  1. **版式 A · 左侧 2 张上下拼贴 + 右侧暖纸白极简文案（\`split_2_vertical\`）**：左侧 55% 宽上下紧凑排布 2 张实拍图（间距 0.08 in）；右侧 45% 暖纸白底 \`${palette.interiorBg}\`，顶部 0.45 in 短横线 + 强调色时间段 + 26pt 粗体主标题 + 3 条彩色圆点简明要点（每条 1 句加粗标题 + 1 行短说明，零矩形外框！）。`,
-          `  2. **版式 B · 顶部主标题 + 中部横排 3 张等宽实拍图 + 底部双栏细线说明（\`strip_3_horizontal\`）**：整页暖纸白底 \`${palette.interiorBg}\`；顶部短横线眉标 + 26pt 粗体主标题；中部横向并列 3 张等宽同高实拍图（间距 0.16 in）；底部左右 2 栏（每栏顶部 2pt 强调色细横线 + 加粗时间/小标题 + 2 行精炼正文，零黑底框！）。`,
-          `  3. **版式 C · 左侧编号步骤 + 右侧「上 1 宽图 + 下 2 方图」3 图拼贴（\`collage_1_top_2_bottom\`）**：整页暖纸白底 \`${palette.interiorBg}\`；左 38% 顶部短横线 + 强调色时间 + 26pt 粗体主标题 + \`01 / 02 / 03\` 编号步骤（细灰分隔线，无厚重边框）；右 58% 上方 1 张横向实拍大图 + 下方 2 张等宽并列方图（间距 0.10 in）。`,
-          `  4. **封面（P01）& 封底（末页）（\`hero_fullbleed\`）**：全出血实拍摄影大片铺满画幅 + 左侧柔和渐变遮罩 + 简洁大标题与学校/日期信息。`,
+          `- **矢量插画与组件版式轮换**：优先轮换「左主题插画 + 右要点」「顶时间轴 + 下图标卡片」「左 KPI + 右信息图矩阵」，所有内页保持统一暖纸白底色 \`${palette.interiorBg}\`。`,
         ].join("\n")
       : [
           `- **一页多图版式轮换**：优先轮换「左 2 竖拼」「横排 3 图」「左文右 1+2 拼贴」，所有内页保持统一暖纸白底色 \`${palette.interiorBg}\`。`,
         ].join("\n"),
     "",
     `### 5. 三段式流内 CSS Grid 防挤字、零压脚红线与首尾页全出血铁律`,
-    handbookPureVectorMode
-      ? `- **首尾页（封面 P01 & 封底末页）印刷矢量安全铁律**：封面/封底可以使用全出血矢量色块、几何插画、线条与城市/主题剪影铺满画幅，但**严禁把低清 AI PNG/JPG 位图作为整页背景，严禁把标题文字栅格化进图片**；所有标题、正文、图标与装饰必须保持为可编辑文字、PPT 原生形状或 inline SVG 矢量对象。`
+    handbookPureVectorMode || proposalVectorFallbackMode
+      ? `- **首尾页（封面 P01 & 封底末页）主题插画与矢量安全铁律**：封面/封底必须结合全出血矢量底色、定制 SVG 主题主视觉插画、装饰徽标与柔和层次构图铺满画幅，**严禁大片空洞纯色块，也严禁把标题文字栅格化进图片**；所有标题、正文与指标卡必须保持为可编辑文字对象。`
       : `- **首尾页（封面 P01 & 封底末页）全出血满屏铁律（严禁下方露出一大块黑底！）**：`,
-    handbookPureVectorMode
-      ? `  - 封面与封底的 \`<section class="slide cover">\` / \`<section class="slide back">\` 必须设 \`padding: 0; position: relative; overflow: hidden;\`；背景优先用 CSS 渐变、inline SVG 或 PPT 原生形状绘制（可全出血）；如确需照片，只允许作为局部点缀图且必须等比裁剪，绝不可拉伸变形或覆盖文字区域。`
+    handbookPureVectorMode || proposalVectorFallbackMode
+      ? `  - 封面与封底的 \`<section class="slide cover">\` / \`<section class="slide back">\` 必须设 \`padding: 0; position: relative; overflow: hidden;\`；背景使用渐变层次与定制主题 SVG 插画（PPTX 用 \`sharp\` 渲染 2x PNG 嵌入，HTML/PDF 用 inline SVG），插画与文字区留足安全间距，绝不遮挡文字。`
       : `  - 封面与封底的 \`<section class="slide cover">\` / \`<section class="slide back">\` 必须设 \`padding: 0; position: relative; overflow: hidden;\`，**背景大图 \`<img class="fullbleed-bg">\` 与深色渐变遮罩 \`<div class="fullbleed-scrim">\` 必须是 \`<section>\` 的直接子元素**，且设 \`position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0;\`；`,
     `  - 首尾页的前景排版放进 \`<div class="slide-body" style="position:relative; z-index:2; height:100%; display:flex; flex-direction:column; justify-content:space-between; padding:${
       isLandscape ? "12mm 14mm 8mm" : layoutMode === "portrait_a5" ? "10mm 9mm 7mm" : "16mm 14mm 10mm"
@@ -556,7 +597,9 @@ function buildVisualRemodelSectionLines(params: {
     pageCount > 0
       ? `- **严格总页数硬约束**：用户明确规定本次总页数为 **恰好 ${pageCount} 页**（请严格输出 \`${pageCount}\` 页，页码 \`1 / ${pageCount}\` 至 \`${pageCount} / ${pageCount}\`，不可增减页数！）。`
       : `- **推荐总页数节奏**：请精准对齐上方规划的 **${slideCount || 8} 页**（${
-          handbookPureVectorMode ? "使用克制高级的矢量信息组件与主题插画" : "每页内嵌 2~3 张高清视觉图"
+          handbookPureVectorMode || proposalVectorFallbackMode
+            ? "每页至少配齐 1 组定制 SVG 主题插画/图标或可视化信息组件，杜绝纯字素页"
+            : "每页内嵌 2~3 张高清视觉图"
         }，画面饱满、节奏利落！）。`
   );
 
@@ -575,6 +618,7 @@ function buildSelfContainedCloudPrompt(params: {
   visualAssets?: GeneratedVisualAsset[];
   sourceContentPack?: SourceContentPack | null;
   imageModel?: string;
+  imageWarning?: string;
   visualRemodel?: boolean;
 }): string {
   const {
@@ -589,6 +633,7 @@ function buildSelfContainedCloudPrompt(params: {
     visualAssets = [],
     sourceContentPack = null,
     imageModel = "gpt-image-2.6",
+    imageWarning = "",
     visualRemodel = false,
   } = params;
   const f = project.form;
@@ -809,21 +854,31 @@ function buildSelfContainedCloudPrompt(params: {
         : `${layoutSpec.shortLabel}（\`pptx.defineLayout({ name: "${layoutSpec.pptxLayoutName}", width: ${layoutSpec.widthIn}, height: ${layoutSpec.heightIn} }); pptx.layout = "${layoutSpec.pptxLayoutName}";\`，${layoutSpec.widthMm}×${layoutSpec.heightMm}mm）`;
       if (formats.includes("docx")) {
         fileHints.push(
-          `Word 文档 \`${path.join(inboxDir, `${basePrefix}.docx`)}\`（直接用工作区已安装的 \`docx\` npm 包通过 /tmp 临时 Node 脚本生成，页面设为${docxLayoutRule}，并嵌入全部专属配图）`
+          `Word 文档 \`${path.join(inboxDir, `${basePrefix}.docx`)}\`（直接用工作区已安装的 \`docx\` npm 包通过 /tmp 临时 Node 脚本生成，页面设为${docxLayoutRule}，${
+            visualAssets.length > 0 ? "并嵌入全部专属配图" : "并嵌入定制 SVG 转 2x PNG 插画与可视化组件"
+          }）`
         );
       }
       if (formats.includes("pptx")) {
         fileHints.push(
-          `PPT 演示稿 \`${path.join(inboxDir, `${basePrefix}.pptx`)}\`（直接用工作区已安装的 \`pptxgenjs\` npm 包通过 /tmp 临时 Node 脚本生成，画幅设为${pptxLayoutRule}，逐页嵌入下方全部专属配图，禁止任何纯字素页）`
+          `PPT 演示稿 \`${path.join(inboxDir, `${basePrefix}.pptx`)}\`（直接用工作区已安装的 \`pptxgenjs\` npm 包通过 /tmp 临时 Node 脚本生成，画幅设为${pptxLayoutRule}，${
+            visualAssets.length > 0
+              ? "逐页嵌入下方全部专属配图，禁止任何纯字素页"
+              : "逐页嵌入 sharp 渲染的 2x 定制 SVG 主题插画、专属图标与信息图组件，严禁光秃秃的纯字素页"
+          }）`
         );
       }
       if (formats.includes("pdf")) {
         const tmpHtmlPath = `/tmp/wb_pdf_${crypto.randomBytes(4).toString("hex")}.html`;
         const targetPdfPath = path.join(inboxDir, `${basePrefix}.pdf`);
         const pdfFooterH = layoutMode === "portrait_a5" ? "7mm" : isLandscape ? "9mm" : "10mm";
+        const pdfVisualPhrase =
+          visualAssets.length > 0
+            ? `逐页 1 对 1 嵌入下方全部 ${visualAssets.length} 张专属 \`${imageModel}\` 配图`
+            : "逐页嵌入定制 inline SVG 主题插画、专属图标与信息图组件（严禁纯字素页）";
         const pdfLayoutRule = isLandscape
-          ? `**横版 16:9 PPT 汇报级 PDF**：每页使用 \`<section class="slide">\` 三行流内 CSS Grid（\`width: 297mm; height: 167mm; display: grid; grid-template-rows: auto minmax(0,1fr) 9mm;\`），严禁 \`position: absolute\` 页脚压字，逐页 1 对 1 嵌入下方全部 ${visualAssets.length} 张专属 \`${imageModel}\` 配图`
-          : `**${layoutSpec.shortLabel} 印刷装订级 PDF**：每页使用 \`<section class="page">\`（\`width: ${layoutSpec.widthMm}mm; height: ${layoutSpec.heightMm}mm; display: grid; grid-template-rows: auto minmax(0,1fr) ${pdfFooterH};\`），逐页 1 对 1 嵌入下方全部 ${visualAssets.length} 张专属 \`${imageModel}\` 配图${layoutMode === "portrait_a5" ? "；A5 页面较小，必须减少单页信息量、使用更紧凑字体层级并严禁把 A4 排版直接硬缩" : ""}`;
+          ? `**横版 16:9 PPT 汇报级 PDF**：每页使用 \`<section class="slide">\` 三行流内 CSS Grid（\`width: 297mm; height: 167mm; display: grid; grid-template-rows: auto minmax(0,1fr) 9mm;\`），严禁 \`position: absolute\` 页脚压字，${pdfVisualPhrase}`
+          : `**${layoutSpec.shortLabel} 印刷装订级 PDF**：每页使用 \`<section class="page">\`（\`width: ${layoutSpec.widthMm}mm; height: ${layoutSpec.heightMm}mm; display: grid; grid-template-rows: auto minmax(0,1fr) ${pdfFooterH};\`），${pdfVisualPhrase}${layoutMode === "portrait_a5" ? "；A5 页面较小，必须减少单页信息量、使用更紧凑字体层级并严禁把 A4 排版直接硬缩" : ""}`;
         fileHints.push(
           `PDF 文档 \`${targetPdfPath}\`（**防挤字防压脚最快最美路线**：直接写一份高颜值自包含 HTML+CSS 文件到 \`${tmpHtmlPath}\`，采用${pdfLayoutRule}，字体用 \`PingFang SC\`/\`Songti SC\`，然后执行单条内置渲染器命令 \`node scripts/render-pdf-autofit.mjs "${tmpHtmlPath}" "${targetPdfPath}" "${layoutMode}"\` 自动防溢出防压脚导出并删除临时 HTML；**切勿手写 reportlab 脚本或探测 weasyprint**）`
         );
@@ -861,6 +916,7 @@ function buildSelfContainedCloudPrompt(params: {
     ...buildVisualRemodelSectionLines({
       visualAssets,
       imageModel,
+      imageWarning,
       layoutMode: activeLayout,
       pageCount: activePageCount,
       days,
@@ -1062,6 +1118,7 @@ async function runLocalCliPipelineInBackground(params: {
     let referenceWarning = "";
     let visualAssets: GeneratedVisualAsset[] = [];
     let imageWarning = "";
+    let loggedImageWarning = false;
     let lastImgFlush = 0;
 
     const shouldGenImages =
@@ -1109,6 +1166,16 @@ async function runLocalCliPipelineInBackground(params: {
                 });
               }
             },
+            onWarning: (msg) => {
+              if (cancelledJobIds.has(jobId)) return;
+              if (!imageWarning) imageWarning = msg;
+              loggedImageWarning = true;
+              appendLog(`⚠️ 视觉配图提示：${msg}`);
+              void updateDispatchJobStatus(jobId, {
+                detail: `⚠️ ${msg}`,
+                cliLog: logBuf.slice(-14_000),
+              });
+            },
           })
         : Promise.resolve([] as GeneratedVisualAsset[]),
     ]);
@@ -1130,7 +1197,7 @@ async function runLocalCliPipelineInBackground(params: {
       imageWarning =
         imgResult.reason instanceof Error
           ? imgResult.reason.message
-          : "调用 gpt-image-2.6 配图超时，将采用纯矢量组件渲染";
+          : "调用 AI 生图网关失败，已切换至定制 SVG 插画与矢量组件渲染";
     }
 
     if (referencePacks.length > 0) {
@@ -1145,7 +1212,10 @@ async function runLocalCliPipelineInBackground(params: {
 
     if (visualAssets.length > 0) {
       appendLog(`✅ ${resolvedImg.model} 全套 ${visualAssets.length} 张专属零复用高清配图全部就绪！`);
-    } else if (imageWarning) {
+    } else if (imageWarning && !loggedImageWarning) {
+      appendLog(`⚠️ 视觉配图提示：${imageWarning}`);
+    } else if (shouldGenImages && !imageWarning) {
+      imageWarning = "外部实拍生图未产出图片，已自动切换至定制 SVG 插画与矢量视觉组件模式";
       appendLog(`⚠️ 视觉配图提示：${imageWarning}`);
     }
 
@@ -1162,6 +1232,7 @@ async function runLocalCliPipelineInBackground(params: {
       visualAssets,
       sourceContentPack,
       imageModel: resolvedImg.model,
+      imageWarning,
       visualRemodel: Boolean(input.visualRemodel),
     });
 
@@ -1440,11 +1511,19 @@ async function runLocalCliPipelineInBackground(params: {
           }
         }
         const names = newlyWritten.map((a) => a.fileName);
+        const completionSummary =
+          visualAssets.length > 0
+            ? `✅ 全页配图（${visualAssets.length} 张）与完整内容已真实落盘 ${names.length} 份文件：${names.join("、")}`
+            : pureVectorHandbook
+            ? `✅ 印刷矢量版已真实落盘 ${names.length} 份文件：${names.join("、")}`
+            : `✅ 定制 SVG 插画与矢量视觉组件版已落盘 ${names.length} 份文件：${names.join("、")}${
+                imageWarning ? `（${imageWarning}）` : ""
+              }`;
         await updateDispatchJobStatus(jobId, {
           status: "completed",
           completedAt: new Date().toISOString(),
           outputFileNames: names,
-          detail: `✅ 全页配图（${visualAssets.length} 张）与完整内容已真实落盘 ${names.length} 份文件：${names.join("、")}`,
+          detail: completionSummary,
           cliLog: `${logBuf}\n[DONE] 已自动回显至网页画布：${names.join("、")}`,
         });
         return;

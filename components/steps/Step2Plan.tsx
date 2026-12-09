@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Sparkles,
   CheckSquare,
@@ -19,11 +19,16 @@ import {
   CalendarDays,
   Layers,
   ShieldAlert,
+  CloudSun,
+  Navigation,
 } from "lucide-react";
 import { PlanChecklist } from "@/types/project";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { BorderTrail } from "@/components/ui/border-trail";
+import { LiquidWeatherCard } from "@/components/ui/LiquidWeatherCard";
+import { WeatherInfo } from "@/lib/agent/mcp/connectors/types";
+import { fetchAgentMetaCached } from "@/lib/client/agentMetaClient";
 import { generateId } from "@/lib/utils";
 
 interface Step2PlanProps {
@@ -163,13 +168,89 @@ function DebouncedTextInput({
 }
 
 export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2PlanProps) {
-  // 细粒度订阅：仅关注规划清单与返程日期，对话流式输出或预算修改绝不触发本步重绘
+  // 细粒度订阅：仅关注规划清单、目的地、日期与工具日志，对话流式输出或预算修改绝不触发本步重绘
   const plan = useProjectStore((s) => s.getCurrentProject().plan);
+  const destination = useProjectStore((s) => s.getCurrentProject().form.destination);
+  const startDate = useProjectStore((s) => s.getCurrentProject().form.startDate);
   const endDate = useProjectStore((s) => s.getCurrentProject().form.endDate);
+  const toolLogs = useProjectStore((s) => s.getCurrentProject().toolLogs);
+  const qweatherApiHost = useProjectStore((s) => s.settings.qweatherApiHost || "");
+  const qweatherApiKey = useProjectStore((s) => s.settings.qweatherApiKey || "");
+  const amapApiKey = useProjectStore((s) => s.settings.amapApiKey || "");
   const updatePlan = useProjectStore((s) => s.updatePlan);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<string>("");
+  const [envConnectorsReady, setEnvConnectorsReady] = useState<{ weather: boolean; map: boolean }>({
+    weather: false,
+    map: false,
+  });
+  const [liveWeather, setLiveWeather] = useState<WeatherInfo | null>(null);
+  const [weatherFetching, setWeatherFetching] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetchAgentMetaCached({ qweatherApiHost, qweatherApiKey, amapApiKey }).then((data) => {
+      if (!active || !data) return;
+      const w = data.connectors.find((c) => c.id === "weather");
+      const m = data.connectors.find((c) => c.id === "map");
+      setEnvConnectorsReady({
+        weather: w?.status === "configured",
+        map: m?.status === "configured",
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [qweatherApiHost, qweatherApiKey, amapApiKey]);
+
+  const latestWeatherLog = toolLogs.find((l) => l.tool === "get_weather" && l.status === "success");
+  const latestMapLog = toolLogs.find((l) => l.tool === "estimate_travel_time" && l.status === "success");
+  const loggedWeather =
+    latestWeatherLog?.output &&
+    typeof latestWeatherLog.output === "object" &&
+    "city" in latestWeatherLog.output
+      ? (latestWeatherLog.output as WeatherInfo)
+      : null;
+  const effectiveWeather = liveWeather || loggedWeather;
+  const weatherConnected = Boolean(effectiveWeather) || envConnectorsReady.weather;
+  const mapConnected = Boolean(latestMapLog) || envConnectorsReady.map;
+  const weatherSourceTitle = effectiveWeather?.source
+    ? `${effectiveWeather.source} · ${effectiveWeather.city || ""} ${effectiveWeather.tempRange || ""}`.trim()
+    : "已实时接入和风天气 QWeather API（7日预报与官方气象灾害预警）";
+
+  const fetchLiveWeather = useCallback(async () => {
+    const city = (destination || "").trim();
+    if (!city) return;
+    setWeatherFetching(true);
+    try {
+      const res = await fetch("/api/weather/live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          city,
+          dateFrom: startDate || undefined,
+          dateTo: endDate || undefined,
+          settings: { qweatherApiHost, qweatherApiKey },
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { weather?: WeatherInfo | null };
+        if (data.weather) setLiveWeather(data.weather);
+      }
+    } catch {
+      // 保持已有真实日志数据，不编造模拟天气
+    } finally {
+      setWeatherFetching(false);
+    }
+  }, [destination, startDate, endDate, qweatherApiHost, qweatherApiKey]);
+
+  // 已配置和风天气且当前项目有目的地时，自动拉取真实逐日预报用于 WebGL 棱镜天气卡片
+  useEffect(() => {
+    if (!envConnectorsReady.weather || !destination?.trim()) return;
+    if (loggedWeather?.dailyForecasts && loggedWeather.dailyForecasts.length > 0) return;
+    void fetchLiveWeather();
+  }, [envConnectorsReady.weather, destination, loggedWeather, fetchLiveWeather]);
 
   if (loading) {
     return (
@@ -185,7 +266,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
                 <TextShimmer tone="ink">Planner 正在执行 ReAct 循环拆解研学规划清单...</TextShimmer>
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                正在检索知识库新课标要点 → 查询目的地历史天气与人流 → 核算首末日车程安全边界
+                正在检索研学智库课标要点 → 调用和风天气实时预报与预警 → 调用高德地图实测首末日车程安全边界
               </p>
             </div>
           </div>
@@ -667,33 +748,75 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
           </div>
           <div className="space-y-2">
             {plan.resourceNeeds.map((res, idx) => (
-              <div key={res.id} className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-start gap-2 text-xs">
+              <div
+                key={res.id}
+                className={`p-2.5 rounded-xl border flex items-start gap-2 text-xs transition-colors ${
+                  res.highlighted
+                    ? "bg-amber-50/90 border-amber-400 shadow-xs"
+                    : res.checked
+                    ? "border-slate-200 bg-slate-50/50"
+                    : "border-slate-100 bg-slate-50/20 opacity-50"
+                }`}
+              >
                 <button
                   onClick={() => {
                     const next = [...plan.resourceNeeds];
                     next[idx] = { ...res, checked: !res.checked };
                     patchPlan({ ...plan, resourceNeeds: next });
                   }}
-                  className="mt-0.5 text-primary"
+                  className="mt-0.5 text-primary shrink-0"
                 >
                   {res.checked ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4 text-slate-400" />}
                 </button>
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-foreground">[{res.category}]</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent border border-accent-border/70 text-accent-foreground font-medium">
-                      {res.quantity}
-                    </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-bold text-foreground shrink-0">[{res.category}]</span>
+                    <input
+                      value={res.quantity}
+                      onChange={(e) => {
+                        const next = [...plan.resourceNeeds];
+                        next[idx] = { ...res, quantity: e.target.value, highlighted: false };
+                        patchPlan({ ...plan, resourceNeeds: next });
+                      }}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-accent border border-accent-border/70 text-accent-foreground font-medium focus:outline-none focus:border-ring max-w-[210px]"
+                      title="点击可直接编辑数量配置"
+                    />
                     <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded ${
+                      className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
                         res.priority === "必需" ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-600"
                       }`}
                     >
                       {res.priority}
                     </span>
+                    {res.highlighted && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold shrink-0">
+                        刚更新
+                      </span>
+                    )}
                   </div>
-                  <p className="text-[11px] text-slate-600 mt-1">{res.requirement}</p>
+                  <AutoResizeTextarea
+                    minRows={1}
+                    value={res.requirement}
+                    onChange={(val) => {
+                      const next = [...plan.resourceNeeds];
+                      next[idx] = { ...res, requirement: val, highlighted: false };
+                      patchPlan({ ...plan, resourceNeeds: next });
+                    }}
+                    className="text-[11px] text-slate-600 mt-1 bg-transparent border-b border-transparent hover:border-slate-200 focus:border-ring focus:bg-white focus:px-1.5 focus:py-0.5 focus:rounded focus:outline-none leading-relaxed"
+                  />
                 </div>
+                <button
+                  onClick={() =>
+                    patchPlan({
+                      ...plan,
+                      resourceNeeds: plan.resourceNeeds.filter((x) => x.id !== res.id),
+                    })
+                  }
+                  className="text-slate-400 hover:text-red-500 shrink-0 mt-0.5 p-0.5"
+                  title="删除该资源需求"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             ))}
           </div>
@@ -701,34 +824,76 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
 
         {/* 风险与注意事项 */}
         <div className="bg-white rounded-card border border-slate-200 shadow-card p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-[#F59E0B]" />
-            <h3 className="text-sm font-bold text-slate-900">5. 风险研判与防控预案要点</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-[#F59E0B]" />
+              <h3 className="text-sm font-bold text-slate-900">5. 风险研判与防控预案要点</h3>
+            </div>
+            {weatherConnected && (
+              <span
+                title={weatherSourceTitle}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[10.5px] font-semibold"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                <CloudSun className="w-3 h-3" />
+                已接入和风天气
+              </span>
+            )}
           </div>
+          {effectiveWeather && (
+            <LiquidWeatherCard
+              weather={effectiveWeather}
+              loading={weatherFetching}
+              onRefresh={fetchLiveWeather}
+            />
+          )}
           <div className="space-y-2">
-            {plan.risks.map((rk) => (
-              <div key={rk.id} className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800">{rk.type}</span>
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                      rk.level === "高"
-                        ? "bg-red-100 text-red-700"
-                        : rk.level === "中"
-                        ? "bg-amber-100 text-amber-700"
-                        : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {rk.level}风险
-                  </span>
+            {plan.risks.map((rk) => {
+              const isWeatherRisk = /气象|天气|低温|高温|降雨|暴雨|降雪|大风|寒冷|防暑|温差/.test(
+                `${rk.type}${rk.description}`
+              );
+              const isTrafficRisk = /交通|行车|大巴|路况|车程|高速/.test(`${rk.type}${rk.description}`);
+              return (
+                <div key={rk.id} className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-slate-800">{rk.type}</span>
+                      {isWeatherRisk && weatherConnected && (
+                        <span
+                          title={weatherSourceTitle}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[10px] font-semibold"
+                        >
+                          <CloudSun className="w-3 h-3" />
+                          已接入和风天气
+                        </span>
+                      )}
+                      {isTrafficRisk && mapConnected && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FFF9EE] border border-[#F5D7A4] text-[#B45309] text-[10px] font-semibold">
+                          <Navigation className="w-2.5 h-2.5" />
+                          已接入高德地图
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${
+                        rk.level === "高"
+                          ? "bg-red-100 text-red-700"
+                          : rk.level === "中"
+                          ? "bg-amber-100 text-amber-700"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {rk.level}风险
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600">{rk.description}</p>
+                  <p className="text-[11px] text-emerald-700 bg-emerald-50/70 px-2 py-1 rounded">
+                    <strong>防控措施：</strong>
+                    {rk.mitigation}
+                  </p>
                 </div>
-                <p className="text-[11px] text-slate-600">{rk.description}</p>
-                <p className="text-[11px] text-emerald-700 bg-emerald-50/70 px-2 py-1 rounded">
-                  <strong>防控措施：</strong>
-                  {rk.mitigation}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

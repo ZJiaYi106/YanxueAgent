@@ -189,6 +189,7 @@ const PlanPatchResultSchema = z.object({
       })
     )
     .optional(),
+  removeResourceCategories: z.array(z.string()).optional(),
   risksPatch: z
     .array(
       z.object({
@@ -373,7 +374,8 @@ ${JSON.stringify(
 - \`itineraryPatch\`：\`[{ "day": 1, "date"?: string, "theme"?: string, "morning"?: string, "afternoon"?: string, "evening"?: string | null }]\`
 - \`objectivesPatch\`（仅需改目标或清理目标中错误地名时输出完整数组）：\`[{ "dimension": "知识与技能|过程与方法|情感态度价值观", "content": string }]\`
 - \`courseModulesPatch\`（仅需改课程模块或清理其中错误地名时输出完整数组）：\`[{ "name": string, "subjects": string[], "curriculumLink": string, "durationMin": number, "format": string, "output": string }]\`
-- \`resourceNeedsPatch\`（仅需改资源需求时输出完整数组）：\`[{ "category": string, "requirement": string, "quantity": string, "priority": "必需|建议" }]\`
+- \`resourceNeedsPatch\`（修改采购资源需求时输出：可只输出被修改/新增的类别条目，系统会按 \`category\` 精准原地更新并保留其余类别；若用户明确要求删掉某类别，请在 \`removeResourceCategories\` 数组中列出要删除的类别名）：\`[{ "category": "基地景点|旅行社|住宿|交通|餐饮|讲师导师|保险|物料|其它", "requirement": string, "quantity": string, "priority": "必需|建议" }]\`
+- \`removeResourceCategories\`（仅在用户明确要求删掉某个资源需求类别时输出）：\`string[]\`
 - \`risksPatch\`（仅需改风险项时输出完整数组）：\`[{ "type": string, "description": string, "mitigation": string, "level": "高|中|低" }]\`
 - \`pendingQuestionAnswersPatch\`（仅在用户答复校方确认事项时输出）：\`[{ "questionFragment": string, "answer": string }]\`
 
@@ -452,13 +454,37 @@ ${JSON.stringify(
         }));
       }
 
+      if (patch.removeResourceCategories && patch.removeResourceCategories.length > 0) {
+        const removeSet = new Set(patch.removeResourceCategories.map((c) => c.trim()));
+        next.resourceNeeds = next.resourceNeeds.filter((r) => !removeSet.has(r.category));
+      }
+
       if (patch.resourceNeedsPatch && patch.resourceNeedsPatch.length > 0) {
-        next.resourceNeeds = patch.resourceNeedsPatch.map((r) => ({
-          id: generateId("res"),
-          checked: true,
-          ...r,
-          highlighted: true,
-        }));
+        // 按 category 安全合并：即使用户只改了「物料」且模型只输出 1 条，也绝不误删其余 6 项资源需求！
+        for (const rp of patch.resourceNeedsPatch) {
+          const existingIdx = next.resourceNeeds.findIndex((r) => r.category === rp.category);
+          if (existingIdx >= 0) {
+            const prev = next.resourceNeeds[existingIdx];
+            const changed =
+              prev.requirement !== rp.requirement ||
+              prev.quantity !== rp.quantity ||
+              prev.priority !== rp.priority;
+            next.resourceNeeds[existingIdx] = {
+              ...prev,
+              requirement: rp.requirement,
+              quantity: rp.quantity,
+              priority: rp.priority,
+              highlighted: changed,
+            };
+          } else {
+            next.resourceNeeds.push({
+              id: generateId("res"),
+              checked: true,
+              ...rp,
+              highlighted: true,
+            });
+          }
+        }
       }
 
       if (patch.risksPatch && patch.risksPatch.length > 0) {
@@ -518,6 +544,39 @@ export function applyLocalPlanModification(
       .find((m) => m.role === "user" && m.content.trim() !== effectiveText && /\d{1,2}[:：点]|出发|集合|参观|行程/.test(m.content));
     if (prevUserSchedule) {
       effectiveText = prevUserSchedule.content.trim();
+    }
+  }
+
+  // 若用户在修改某一类采购资源需求（如「物料只有小手册，矿泉水，小帽子，暖手宝。」），直接精准更新对应资源条目，绝不误写入行程！
+  const resourceMatchers: Array<{ category: PlanChecklist["resourceNeeds"][number]["category"]; re: RegExp }> = [
+    { category: "物料", re: /物料|物资|用品|装备/ },
+    { category: "餐饮", re: /餐饮|餐食|午餐|早餐|晚餐|团餐/ },
+    { category: "交通", re: /交通|大巴|车辆|用车|高铁/ },
+    { category: "住宿", re: /住宿|酒店|营地房/ },
+    { category: "讲师导师", re: /讲师|导师|教官|指导师/ },
+    { category: "保险", re: /保险|保额|意外险/ },
+    { category: "基地景点", re: /基地|景点|场馆/ },
+  ];
+  const hasScheduleTime = /\d{1,2}[:：点]|上午|下午|晚上|晚间|第[一二三四五六七\d]天/.test(effectiveText);
+  if (!hasScheduleTime) {
+    const matchedRes = resourceMatchers.find((m) => m.re.test(effectiveText));
+    if (matchedRes) {
+      const cleanedReq = effectiveText
+        .replace(/^(把)?(采购)?(资源)?(需求)?(里的?)?(物料|物资|餐饮|交通|住宿|讲师导师|讲师|导师|保险|基地景点)(需求|清单|方面|部分)?(改成|改为|调整为|只有|只保留|只要|包含|仅含|为|是)?[：:\s]*/, "")
+        .replace(/[。.]$/, "")
+        .trim();
+      const targetIdx = next.resourceNeeds.findIndex((r) => r.category === matchedRes.category);
+      if (targetIdx >= 0 && cleanedReq) {
+        next.resourceNeeds[targetIdx] = {
+          ...next.resourceNeeds[targetIdx],
+          requirement: cleanedReq,
+          highlighted: true,
+        };
+        return {
+          updatedPlan: next,
+          changeSummary: `已将采购资源「${matchedRes.category}」更新为：${cleanedReq}。`,
+        };
+      }
     }
   }
 

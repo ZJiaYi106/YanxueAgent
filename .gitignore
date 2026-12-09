@@ -20,6 +20,8 @@ workbuddy-sync/tasks/
 workbuddy-sync/context/
 workbuddy-sync/.preview-cache/
 workbuddy-sync/.manifest.json
+workbuddy-sync/.parsed-index.json
+workbuddy-sync/*.tmp
 workbuddy-sync/inbox/*
 !workbuddy-sync/inbox/.gitkeep
 

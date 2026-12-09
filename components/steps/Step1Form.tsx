@@ -285,8 +285,8 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
         spotlightSize={420}
         className="rounded-[24px] border-[#E4DFD6] bg-white/95 p-5 sm:p-6 shadow-[0_14px_36px_-22px_rgba(21,21,20,0.16),inset_0_1px_0_rgba(255,255,255,0.95)]"
       >
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <Badge variant="amber" className="font-mono tracking-wider text-[10px]">
                 STEP 01 · INTAKE
@@ -314,8 +314,8 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
             </p>
           </div>
 
-          {/* 真实效率入口：上传校方原件自动填表 + 复用真实历史项目 */}
-          <div className="flex flex-col items-start sm:items-end gap-2 shrink-0">
+          {/* 右上：上传校方原件自动填表 */}
+          <div className="shrink-0 pt-0.5">
             <input
               ref={importInputRef}
               type="file"
@@ -336,28 +336,29 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
               )}
               {importingFile ? "正在识别提取..." : "导入需求截图 / Word 自动填表"}
             </button>
-
-            {reusableRealProjects.length > 0 && (
-              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                <span className="text-[10.5px] font-semibold text-muted-foreground inline-flex items-center gap-1">
-                  <History className="w-3 h-3 text-accent-foreground" />
-                  复用真实历史团单：
-                </span>
-                {reusableRealProjects.map((rp) => (
-                  <button
-                    key={rp.id}
-                    type="button"
-                    onClick={() => handleReuseRealProject(rp.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#FAF8F4] text-[#52524E] border border-[#E5E3DD] hover:border-[#E6B873] hover:text-[#151514] transition-colors max-w-[170px] truncate"
-                    title={`复用「${rp.name}」参数结构`}
-                  >
-                    <span className="truncate">{rp.name}</span>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </div>
+
+        {/* 独立一行左对齐：复用真实历史团单 */}
+        {reusableRealProjects.length > 0 && (
+          <div className="mt-3.5 pt-3 border-t border-[#EFECE6] flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-muted-foreground inline-flex items-center gap-1 mr-0.5">
+              <History className="w-3.5 h-3.5 text-accent-foreground" />
+              复用真实历史团单：
+            </span>
+            {reusableRealProjects.map((rp) => (
+              <button
+                key={rp.id}
+                type="button"
+                onClick={() => handleReuseRealProject(rp.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#FAF8F4] text-[#52524E] border border-[#E5E3DD] hover:border-[#E6B873] hover:text-[#151514] transition-colors max-w-[190px] truncate"
+                title={`复用「${rp.name}」参数结构`}
+              >
+                <span className="truncate">{rp.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {importFeedback && (
           <div
@@ -385,11 +386,11 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
               <span>团组规模</span>
               <Users className="w-3.5 h-3.5 text-accent-foreground" strokeWidth={1.75} aria-hidden="true" />
             </div>
-            <div className="mt-1.5 flex items-baseline gap-1.5 text-foreground font-extrabold tabular-nums">
-              <SlidingNumber value={watched.studentCount || 0} className="text-[18px] leading-none" />
+            <div className="mt-1.5 flex items-baseline gap-1 text-foreground font-extrabold tabular-nums">
+              <SlidingNumber value={watched.studentCount || 0} className="text-[18px]" />
               <span className="text-[11px] font-semibold text-muted-foreground">生</span>
-              <span className="text-[#D5CFC4]">/</span>
-              <SlidingNumber value={watched.teacherCount || 0} className="text-[15px] leading-none text-[#52524E]" />
+              <span className="text-[#D5CFC4] mx-0.5">/</span>
+              <SlidingNumber value={watched.teacherCount || 0} className="text-[15px] text-[#52524E]" />
               <span className="text-[11px] font-semibold text-muted-foreground">师</span>
             </div>
           </div>
@@ -405,7 +406,7 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
             </div>
             <div className="mt-1.5 flex items-baseline justify-between gap-1">
               <span
-                className={`text-[18px] font-extrabold leading-none tabular-nums ${
+                className={`text-[18px] font-extrabold leading-[1.2] tabular-nums ${
                   ratioWarning ? "text-amber-600" : actualRatio ? "text-emerald-700" : "text-muted-foreground"
                 }`}
               >
@@ -424,9 +425,9 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
             </div>
             <div className="mt-1.5 flex items-baseline justify-between gap-1.5">
               <div className="flex items-baseline gap-1 text-foreground font-extrabold tabular-nums">
-                <SlidingNumber value={days} className="text-[18px] leading-none" />
+                <SlidingNumber value={days} className="text-[18px]" />
                 <span className="text-[11px] font-semibold text-muted-foreground">天</span>
-                <SlidingNumber value={nights} className="text-[15px] leading-none text-[#52524E]" />
+                <SlidingNumber value={nights} className="text-[15px] text-[#52524E]" />
                 <span className="text-[11px] font-semibold text-muted-foreground">晚</span>
               </div>
               {(watched.departure || watched.destination) && (
@@ -448,10 +449,10 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
                   value={watched.budgetAmount}
                   prefix="¥"
                   useGrouping
-                  className="text-[18px] leading-none text-primary"
+                  className="text-[18px] text-primary"
                 />
               ) : (
-                <span className="text-[15px] leading-none text-muted-foreground font-semibold">待设定</span>
+                <span className="text-[15px] leading-[1.2] text-muted-foreground font-semibold">待设定</span>
               )}
             </div>
           </div>

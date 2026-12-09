@@ -15,6 +15,7 @@ import { StepId, StepStatus } from "@/types/project";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { AgentHoverCapsule } from "@/components/inspector/AgentHoverCapsule";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
+import { LiquidThemeOrb } from "@/components/ui/LiquidThemeOrb";
 import { UserMenu } from "@/components/auth/UserMenu";
 
 const WORKFLOW_STEPS: Array<{ id: StepId; label: string }> = [
@@ -149,27 +150,33 @@ export const TopHeader = React.memo(function TopHeader({
       const nextCenterX = nextRect.left + nextRect.width / 2;
       const deltaX = prevCenterX - nextCenterX;
       const initSX = nextRect.width > 0 ? startWidth / nextRect.width : 1;
-      const travelStretch = Math.min(1.08, Math.max(initSX, 1) * 1.04);
+      const travelStretch = Math.min(1.12, Math.max(initSX, 1) * 1.07);
+      const overshootX = Math.max(-9, Math.min(9, -deltaX * 0.055));
 
       activeAnimRef.current = el.animate(
         [
           {
             offset: 0,
             transform: `translate3d(${deltaX}px, 0, 0) scaleX(${initSX})`,
-            easing: "cubic-bezier(0.2, 0.9, 0.25, 1)",
+            easing: "cubic-bezier(0.22, 0.9, 0.25, 1)",
           },
           {
-            offset: 0.45,
-            transform: `translate3d(${deltaX * 0.12}px, 0, 0) scaleX(${travelStretch})`,
+            offset: 0.44,
+            transform: `translate3d(${deltaX * 0.08}px, 0, 0) scaleX(${travelStretch}) scaleY(0.96)`,
+            easing: "cubic-bezier(0.32, 1.2, 0.45, 1)",
+          },
+          {
+            offset: 0.74,
+            transform: `translate3d(${overshootX}px, 0, 0) scaleX(0.985) scaleY(1.02)`,
             easing: "cubic-bezier(0.22, 1, 0.36, 1)",
           },
           {
             offset: 1,
-            transform: "translate3d(0, 0, 0) scaleX(1)",
+            transform: "translate3d(0, 0, 0) scaleX(1) scaleY(1)",
           },
         ],
         {
-          duration: 280,
+          duration: 360,
           fill: "none",
         }
       );
@@ -363,11 +370,17 @@ export const TopHeader = React.memo(function TopHeader({
           </div>
         </div>
 
-        {/* 右侧：Agent 架构悬停胶囊 + 设置按钮 + 一体化用户胶囊 */}
+        {/* 右侧：Agent 架构悬停胶囊 + 液态玻璃氛围调色球 + 设置按钮 + 一体化用户胶囊 */}
         <div className="relative z-30 flex items-center gap-1.5 shrink-0">
           <div className="shrink-0">
-            <AgentHoverCapsule isBusy={isBusy} busyLabel={busyLabel} />
+            <AgentHoverCapsule
+              isBusy={isBusy}
+              busyLabel={busyLabel}
+              activeJobs={workBuddyActiveJobs}
+            />
           </div>
+
+          <LiquidThemeOrb />
 
           <button
             onClick={onOpenSettings}
@@ -403,7 +416,7 @@ export const TopHeader = React.memo(function TopHeader({
                 width: `${indicatorRect.width}px`,
                 height: `${indicatorRect.height}px`,
               }}
-              className="pointer-events-none absolute z-[15] rounded-full bg-gradient-to-b from-[#C86634] to-[#AD5023] shadow-[0_6px_16px_-4px_rgba(184,90,43,0.44),inset_0_1px_0_rgba(255,242,226,0.34)] will-change-transform origin-center"
+              className="pointer-events-none absolute z-[15] rounded-full bg-gradient-to-b from-[#CA6836] to-[#AD5023] shadow-[inset_0_0_0_1px_rgba(255,244,230,0.34),inset_0_1.5px_0_rgba(255,250,242,0.5),0_8px_18px_-5px_rgba(184,90,43,0.48)] will-change-transform origin-center"
             />
           )}
 

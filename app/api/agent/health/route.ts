@@ -7,12 +7,13 @@ import {
   getWeatherConnector,
 } from "@/lib/agent/mcp/connectors";
 import { fetchRagDocuments, resolveRagBaseUrl } from "@/lib/rag/client";
+import { testImageGenConnection } from "@/lib/image/nyroImageClient";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export interface ConnectorHealthItem {
-  id: "supplier" | "knowledge" | "weather" | "map";
+  id: "supplier" | "knowledge" | "weather" | "map" | "image_gen";
   name: string;
   status: "connected" | "unconfigured" | "error";
   latencyMs?: number;
@@ -92,11 +93,26 @@ export async function POST(req: NextRequest) {
     };
   };
 
+  const imageGenProbe = async (): Promise<ConnectorHealthItem> => {
+    const res = await testImageGenConnection({
+      enabled: s?.imageGenEnabled !== false,
+      baseUrl: s?.imageGenBaseUrl || undefined,
+      apiKey: s?.imageGenApiKey || undefined,
+      model: s?.imageGenModel || undefined,
+    });
+    return {
+      id: "image_gen",
+      name: "AI 视觉生图网关",
+      ...res,
+    };
+  };
+
   const connectors = await Promise.all([
     supplierProbe(),
     knowledgeProbe(),
     weatherProbe(),
     mapProbe(),
+    imageGenProbe(),
   ]);
 
   return NextResponse.json({

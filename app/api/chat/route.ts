@@ -62,8 +62,19 @@ function diffPlansForReply(before: import("@/types/project").PlanChecklist, afte
   if (JSON.stringify(before.courseModules.map((c) => [c.name, c.format, c.output])) !== JSON.stringify(after.courseModules.map((c) => [c.name, c.format, c.output]))) {
     diffs.push("课程模块设计已更新");
   }
-  if (JSON.stringify(before.resourceNeeds.map((r) => [r.category, r.requirement, r.quantity])) !== JSON.stringify(after.resourceNeeds.map((r) => [r.category, r.requirement, r.quantity]))) {
-    diffs.push("资源需求清单已更新");
+  // 采购资源需求清单：逐类对比产出精确变更描述
+  for (const res of after.resourceNeeds) {
+    const prev = before.resourceNeeds.find((r) => r.category === res.category);
+    if (!prev) {
+      diffs.push(`新增采购资源「${res.category}」：${res.requirement.slice(0, 60)}`);
+    } else if (prev.requirement !== res.requirement || prev.quantity !== res.quantity || prev.priority !== res.priority) {
+      diffs.push(`采购资源「${res.category}」已更新：${res.requirement.slice(0, 60)}${res.requirement.length > 60 ? "…" : ""}`);
+    }
+  }
+  for (const prev of before.resourceNeeds) {
+    if (!after.resourceNeeds.some((r) => r.category === prev.category)) {
+      diffs.push(`已移除采购资源「${prev.category}」`);
+    }
   }
   if (JSON.stringify(before.risks.map((r) => [r.type, r.description])) !== JSON.stringify(after.risks.map((r) => [r.type, r.description]))) {
     diffs.push("风险预案已更新");

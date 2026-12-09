@@ -24,6 +24,7 @@ import { RagReferencePicker } from "@/components/workbuddy/RagReferencePicker";
 import { WorkBuddyArtifactViewer } from "@/components/workbuddy/WorkBuddyArtifactViewer";
 import { WorkBuddyDispatchBanner } from "@/components/workbuddy/WorkBuddyDispatchBanner";
 import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
+import { LiquidGooMenu } from "@/components/ui/LiquidGooMenu";
 import { WorkBuddyGenerationProgressCard } from "@/components/workbuddy/WorkBuddyGenerationProgressCard";
 
 
@@ -80,6 +81,7 @@ export function Step4Proposal({
   onRemoveWorkBuddyArtifact,
   onResumeProposal,
   onRetryProposalSection,
+  onExportProposal,
   onConfirmToStep5,
 }: Step4ProposalProps) {
   const proposal = useProjectStore((s) => s.getCurrentProject().proposal);
@@ -240,10 +242,10 @@ export function Step4Proposal({
     </div>
   );
 
-  // 顶部极简控制栏（参数与参考样板默认折叠）
+  // 顶部极简控制栏（参数与参考样板默认折叠；外层 overflow-visible 保证液态融球操作菜单自由伸展）
   const studioControlBar = (
-    <div className="liquid-glass-card liquid-glass-sheen rounded-[22px] overflow-hidden">
-      <div className="relative z-10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+    <div className="liquid-glass-card rounded-[22px] overflow-visible relative z-20">
+      <div className="relative z-20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-[#FFF9EE] border border-[#F5D7A4] text-[#C97A16] flex items-center justify-center shrink-0">
             <Presentation className="w-4 h-4" />
@@ -287,6 +289,44 @@ export function Step4Proposal({
             />
           </button>
 
+          {/* 液态融球级联快捷操作菜单（SVG Metaball + 弹簧高亮条 + 二级导出子菜单） */}
+          <LiquidGooMenu
+            triggerLabel="快捷操作"
+            submenuSide="left"
+            disabled={dispatchingWorkBuddy}
+            items={[
+              ...(onDispatchWorkBuddy
+                ? [
+                    {
+                      id: "dispatch",
+                      label: hasArtifacts ? "重新生成方案" : "提交 WorkBuddy",
+                      onClick: onDispatchWorkBuddy,
+                    },
+                  ]
+                : []),
+              {
+                id: "config",
+                label: showConfigDrawer ? "收起参数抽屉" : "展开参数样板",
+                onClick: () => setShowConfigDrawer((v) => !v),
+              },
+              {
+                id: "export",
+                label: "导出交付",
+                submenu: [
+                  { id: "pptx", label: "演示稿 PPTX", badge: ".pptx", onClick: () => onExportProposal("pptx") },
+                  { id: "docx", label: "方案文档 Word", badge: ".docx", onClick: () => onExportProposal("docx") },
+                  { id: "pdf", label: "打印排版 PDF", badge: ".pdf", onClick: () => onExportProposal("pdf") },
+                  { id: "md", label: "源码 Markdown", badge: ".md", onClick: () => onExportProposal("md") },
+                ],
+              },
+              {
+                id: "next",
+                label: "进入研学手册 →",
+                onClick: onConfirmToStep5,
+              },
+            ]}
+          />
+
           {onDispatchWorkBuddy && (
             <button
               onClick={onDispatchWorkBuddy}
@@ -304,6 +344,7 @@ export function Step4Proposal({
         </div>
       </div>
 
+      <div className="overflow-hidden rounded-b-[22px]">
       <SmoothCollapse open={showConfigDrawer} durationMs={220} unmountWhenClosed>
         <div className="relative z-10 px-4 py-3.5 border-t border-[#EAE8E2] bg-[#FAF9F7] space-y-2.5">
           <FormatOptionsBar
@@ -329,6 +370,7 @@ export function Step4Proposal({
           {structureStatusLine}
         </div>
       </SmoothCollapse>
+      </div>
     </div>
   );
 

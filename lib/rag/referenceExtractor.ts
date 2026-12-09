@@ -692,6 +692,12 @@ export async function materializeRagReferences(params: {
         fs.writeFile(specPath, JSON.stringify(pack, null, 2), "utf-8"),
       ]);
 
+      // 蓝本与视觉规范提取完成后自动删除体积庞大的二进制原件（PDF/PPTX 动辄 5~20MB），
+      // 保留 15KB 级 blueprint.md + style-spec.json 即可 100% 命中缓存，节省 >99% 空间
+      if (fileBufResult) {
+        await fs.unlink(originalPath).catch(() => {});
+      }
+
       packs.push(pack);
     } catch {
       // 单文档解析异常时跳过该篇，不影响其他参考样板

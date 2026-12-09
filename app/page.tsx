@@ -49,6 +49,7 @@ import { artifactBelongsToProject } from "@/lib/workbuddy/artifactMatch";
 import { getPageLayoutSpec } from "@/lib/export/pageLayout";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
 import { PaperShaderCanvas } from "@/components/ui/paper-shader-canvas";
+import { LiquidToastItem, LiquidToastStack } from "@/components/ui/LiquidToastStack";
 import type { ExportApiFormat } from "@/app/api/export/route";
 
 export default function HomePage() {
@@ -61,7 +62,7 @@ export default function HomePage() {
   const [workBuddyOpen, setWorkBuddyOpen] = useState(false);
   const [workBuddyModalTab, setWorkBuddyModalTab] = useState<"dispatch" | "enterprise" | "mcp">("dispatch");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<LiquidToastItem[]>([]);
 
   // WorkBuddy 实时同步与主动派发状态
   const [workBuddyAutoSync, setWorkBuddyAutoSync] = useState(true);
@@ -216,11 +217,26 @@ export default function HomePage() {
     [setLongTermMemories]
   );
 
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
   const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
+    const id = generateId("toast");
+    const isAccent = /生成|重塑|派发|同步|和风|高德/.test(msg);
+    setToasts((prev) => [
+      {
+        id,
+        title: isAccent ? "Agent 实时动态" : "研学 Studio 提示",
+        message: msg,
+        tone: isAccent ? "accent" : "success",
+        createdAt: Date.now(),
+      },
+      ...prev.slice(0, 2),
+    ]);
     setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 3600);
+      setToasts((cur) => cur.filter((t) => t.id !== id));
+    }, 4200);
   }, []);
 
   const handleToggleChat = useCallback(() => setChatCollapsed((v) => !v), []);
@@ -1394,18 +1410,8 @@ export default function HomePage() {
         </main>
       </div>
 
-      {/* 全局轻提示 Toast */}
-      {toastMsg && (
-        <button
-          type="button"
-          onClick={() => setToastMsg(null)}
-          className="animate-toast-in fixed top-16 right-6 z-50 px-4 py-2.5 rounded-full bg-white border border-[#E8E6E1] shadow-md text-[#151514] text-xs font-semibold flex items-center gap-2 hover:border-[#F0CFA0] transition-colors"
-          title="点击关闭提示"
-        >
-          <span className="w-2 h-2 rounded-full bg-[#10B981]" />
-          <span>{toastMsg}</span>
-        </button>
-      )}
+      {/* 液态玻璃堆叠通知卡片（支持悬停错峰展开与右滑模糊消散） */}
+      <LiquidToastStack items={toasts} onDismiss={dismissToast} />
 
       {/* 按需挂载：弹窗关闭时不挂 DOM、不订阅 store */}
       {historyOpen && <HistoryModal open={historyOpen} onClose={() => setHistoryOpen(false)} />}

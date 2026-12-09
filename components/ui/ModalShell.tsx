@@ -76,7 +76,7 @@ export function ModalShell({
       aria-label={ariaLabel}
     >
       <div
-        className={`animate-modal-panel bg-white border border-border shadow-2xl rounded-[24px] w-full max-w-2xl max-h-[84vh] flex flex-col overflow-hidden ${panelClassName}`}
+        className={`animate-modal-panel lg-surface-warm border border-white/80 rounded-[26px] w-full max-w-2xl max-h-[84vh] flex flex-col overflow-hidden ${panelClassName}`}
         onMouseDown={(e) => e.stopPropagation()}
       >
         {children}

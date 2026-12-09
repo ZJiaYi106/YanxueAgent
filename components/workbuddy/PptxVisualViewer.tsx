@@ -34,6 +34,29 @@ interface PptxVisualViewerProps {
 // 乘以 2.5 后，5.6pt 变为 14px，安全超过 12px 门槛，再等比缩回目标宽度，清晰无裁切！
 const RENDER_MULT = 2.5;
 
+// 客户端 LRU 幻灯片解析缓存（以含 mtimeMs 的 fileUrl 为键，最多缓存 4 套已解析 PPTX）：
+// 在方案/手册间来回切换或复看历史版本时直接 <1ms 瞬开，零重复下载与 JSZip 解压
+const MAX_CACHED_DECKS = 4;
+const parsedDeckLru = new Map<string, ParsedVisualDeck>();
+
+function getCachedDeck(url: string): ParsedVisualDeck | null {
+  const hit = parsedDeckLru.get(url);
+  if (!hit) return null;
+  parsedDeckLru.delete(url);
+  parsedDeckLru.set(url, hit);
+  return hit;
+}
+
+function setCachedDeck(url: string, deck: ParsedVisualDeck) {
+  if (parsedDeckLru.has(url)) parsedDeckLru.delete(url);
+  parsedDeckLru.set(url, deck);
+  while (parsedDeckLru.size > MAX_CACHED_DECKS) {
+    const oldestKey = parsedDeckLru.keys().next().value;
+    if (oldestKey) parsedDeckLru.delete(oldestKey);
+    else break;
+  }
+}
+
 function SlideTextBoxView({ box }: { box: ParsedTextBox }) {
   return (
     <div
@@ -110,6 +133,8 @@ function SlideElementView({ el }: { el: ParsedSlideElement }) {
       <img
         src={el.dataUrl}
         alt=""
+        loading="lazy"
+        decoding="async"
         style={{
           position: "absolute",
           left: `${el.x * RENDER_MULT}px`,
@@ -333,13 +358,24 @@ export function PptxVisualViewer({
   useEffect(() => {
     let cancelled = false;
     const loadDeck = async () => {
+      const cached = getCachedDeck(fileUrl);
+      if (cached) {
+        setDeck(cached);
+        setErrorMsg(null);
+        setLoading(false);
+        setCurrentIdx((prev) => Math.min(Math.max(0, cached.slides.length - 1), prev));
+        return;
+      }
+
       setLoading(true);
       setErrorMsg(null);
       try {
-        const resp = await fetch(fileUrl, { cache: "no-store" });
+        // fileUrl 已携带 ?t=mtimeMs 不可变版本戳，优先命中浏览器 HTTP/ETag 强缓存
+        const resp = await fetch(fileUrl, { cache: "force-cache" });
         if (!resp.ok) throw new Error(`加载 PPTX 失败（HTTP ${resp.status}）`);
         const buf = await resp.arrayBuffer();
         const parsed = await parsePptxForVisualCanvas(buf);
+        setCachedDeck(fileUrl, parsed);
         if (cancelled) return;
         setDeck(parsed);
         const total = parsed.slides.length;

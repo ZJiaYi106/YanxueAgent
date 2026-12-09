@@ -14,13 +14,20 @@ import {
 import { useProjectStore } from "@/lib/store/projectStore";
 import { buildPlannerTaskTree } from "@/lib/agent/planner";
 import { buildProjectMemories } from "@/lib/agent/memory";
+import { LiquidWaveBars } from "@/components/ui/LiquidWaveBars";
+import { fetchAgentMetaCached } from "@/lib/client/agentMetaClient";
 
 interface AgentHoverCapsuleProps {
   isBusy?: boolean;
   busyLabel?: string | null;
+  activeJobs?: number;
 }
 
-export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy = false }: AgentHoverCapsuleProps) {
+export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({
+  isBusy = false,
+  activeJobs = 0,
+}: AgentHoverCapsuleProps) {
+  const isLiveActive = isBusy || activeJobs > 0;
   const currentStep = useProjectStore((s) => s.getCurrentProject().currentStep);
   const stepStatuses = useProjectStore((s) => s.getCurrentProject().stepStatuses);
   const qweatherApiHost = useProjectStore((s) => s.settings.qweatherApiHost || "");
@@ -52,30 +59,15 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
 
   useEffect(() => {
     let active = true;
-    fetch("/api/agent/meta", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        settings: { qweatherApiHost, qweatherApiKey, amapApiKey, ragBaseUrl },
-      }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        setAgentMeta({
-          supplierCount: typeof data.supplierCount === "number" ? data.supplierCount : null,
-          toolCount: typeof data.toolCount === "number" ? data.toolCount : null,
-          readyToolCount: typeof data.readyToolCount === "number" ? data.readyToolCount : null,
-          connectors: Array.isArray(data.connectors) ? data.connectors : [],
-          mcpHealth:
-            data.mcpHealth === "all_ready" || data.mcpHealth === "partial" || data.mcpHealth === "error"
-              ? data.mcpHealth
-              : "partial",
-        });
-      })
-      .catch(() => {
-        // 保持加载态，不编造假数字
-      });
+    void fetchAgentMetaCached({
+      qweatherApiHost,
+      qweatherApiKey,
+      amapApiKey,
+      ragBaseUrl,
+    }).then((data) => {
+      if (!active || !data) return;
+      setAgentMeta(data);
+    });
     return () => {
       active = false;
     };
@@ -135,28 +127,27 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
 
   return (
     <div className="relative select-none z-40">
-      {/* ==================== 1. 暖白极简状态胶囊（对齐参考图右上状态条配色） ==================== */}
+      {/* ==================== 1. 液态玻璃灵动状态胶囊（支持忙态 5 柱声波律动） ==================== */}
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        className={`flex items-center gap-2 h-8 px-3 rounded-full bg-[#F7F7F5] border text-xs tabular-nums cursor-default transition-colors duration-150 ${
-          hovered ? "border-[#E6B873] bg-[#FFFDF9]" : "border-[#E8E6E1]"
+        className={`lg-surface flex items-center gap-2 h-8 px-3 rounded-full border text-xs tabular-nums cursor-default transition-all duration-200 ${
+          hovered
+            ? "border-[rgba(var(--lg-accent-rgb),0.45)] scale-[1.015]"
+            : "border-white/80"
         }`}
       >
-        {/* 状态点 */}
-        <span className="relative flex h-2 w-2">
-          {isBusy && (
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#D97706] opacity-75" />
-          )}
-          <span
-            className={`relative inline-flex rounded-full h-2 w-2 ${
-              isBusy ? "bg-[#D97706]" : "bg-[#10B981]"
-            }`}
-          />
-        </span>
+        {/* 状态点 / 灵动岛声波条 */}
+        {isLiveActive ? (
+          <LiquidWaveBars active color="var(--lg-accent-hex)" />
+        ) : (
+          <span className="relative flex h-2 w-2">
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#10B981]" />
+          </span>
+        )}
 
         <span className="hidden 2xl:inline text-[#151514] font-semibold text-[11px] whitespace-nowrap">
-          {isBusy ? "推理中" : "6模块就绪"}
+          {isLiveActive ? "推理协作中" : "6模块就绪"}
         </span>
 
         <span className="hidden 2xl:inline text-[#DDDAD4]">|</span>
@@ -194,15 +185,19 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({ isBusy 
         </span>
       </div>
 
-      {/* ==================== 2. 架构可视化悬浮窗 ==================== */}
+      {/* ==================== 2. 液态玻璃架构可视化悬浮窗 ==================== */}
       <div
-        className={`agent-capsule-panel pointer-events-none absolute right-0 top-full mt-2 z-50 w-[490px] max-w-[92vw] origin-top-right transition-[opacity,transform] duration-150 ease-out ${
+        className={`agent-capsule-panel pointer-events-none absolute right-0 top-full mt-2.5 z-50 w-[490px] max-w-[92vw] origin-top-right transition-[opacity,transform] duration-250 ease-[cubic-bezier(0.34,1.32,0.64,1)] ${
           hovered
             ? "is-open opacity-100 translate-y-0 scale-100"
-            : "opacity-0 -translate-y-1.5 scale-[0.97]"
+            : "opacity-0 -translate-y-2 scale-[0.94]"
         }`}
       >
-        <div className="bg-white border border-[#E8E6E1] shadow-xl rounded-[22px] p-4 space-y-3.5">
+        <div
+          aria-hidden="true"
+          className="lg-ambient-halo absolute -inset-4 rounded-[34px] blur-2xl"
+        />
+        <div className="lg-surface-warm relative border border-white/80 rounded-[24px] p-4 space-y-3.5">
           {/* 顶部标题栏 */}
           <div className="flex items-center justify-between border-b border-[#EFECE6] pb-2.5">
             <div className="flex items-center gap-2">

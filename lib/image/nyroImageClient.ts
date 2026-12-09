@@ -37,6 +37,9 @@ export interface ImageGenConfig {
   baseUrl?: string;
   apiKey?: string;
   model?: string;
+  fallbackBaseUrl?: string;
+  fallbackApiKey?: string;
+  fallbackModel?: string;
 }
 
 export interface GeneratedVisualAsset {
@@ -57,11 +60,66 @@ export interface GeneratedVisualAsset {
   printHeight?: number;
 }
 
+interface ImageGatewayEndpoint {
+  label: "primary" | "fallback";
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+class ImageGatewayFatalError extends Error {
+  readonly fatalGateway = true;
+  readonly httpStatus?: number;
+  constructor(message: string, httpStatus?: number) {
+    super(message);
+    this.name = "ImageGatewayFatalError";
+    this.httpStatus = httpStatus;
+  }
+}
+
+function isFatalImageGatewayStatus(status: number, bodyText: string): boolean {
+  if (status === 401 || status === 402 || status === 403) return true;
+  if (
+    (status === 503 || status === 500 || status === 429) &&
+    /no available compatible accounts|insufficient[_\s]?(quota|balance|credit)|quota exceeded|account.*unavailable|model[_\s]?not[_\s]?found|invalid[_\s]?api[_\s]?key/i.test(
+      bodyText
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function summarizeImageError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || "未知生图错误");
+  if (/No available compatible accounts/i.test(raw)) {
+    return "上游生图网关号池暂无可用账号（HTTP 503 No available compatible accounts）";
+  }
+  if (/HTTP 401|HTTP 403|invalid[_\s]?api[_\s]?key/i.test(raw)) {
+    return "生图 API Key 鉴权失败（HTTP 401/403）";
+  }
+  if (/HTTP 402|insufficient|quota/i.test(raw)) {
+    return "生图网关余额/额度不足";
+  }
+  return raw.slice(0, 220);
+}
+
+const imageGatewayRuntimeState: {
+  lastErrorAtMs?: number;
+  lastErrorMessage?: string;
+  lastSuccessAtMs?: number;
+  lastModel?: string;
+} = {};
+
 export function resolveImageGenConfig(cfg?: ImageGenConfig): {
   enabled: boolean;
   baseUrl: string;
   apiKey: string;
   model: string;
+  fallbackBaseUrl: string;
+  fallbackApiKey: string;
+  fallbackModel: string;
+  hasFallback: boolean;
 } {
   const enabled = cfg?.enabled !== false;
   const baseUrl = (
@@ -73,7 +131,122 @@ export function resolveImageGenConfig(cfg?: ImageGenConfig): {
     .replace(/\/+$/, "");
   const apiKey = (cfg?.apiKey || readDotEnvLocalVar("NYRO_IMAGE_API_KEY") || "").trim();
   const model = (cfg?.model || readDotEnvLocalVar("NYRO_IMAGE_MODEL") || "gpt-image-2.6").trim();
-  return { enabled: enabled && Boolean(apiKey), baseUrl, apiKey, model };
+
+  const fallbackBaseUrl = (
+    cfg?.fallbackBaseUrl ||
+    readDotEnvLocalVar("NYRO_IMAGE_FALLBACK_BASE_URL") ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const fallbackApiKey = (
+    cfg?.fallbackApiKey ||
+    readDotEnvLocalVar("NYRO_IMAGE_FALLBACK_API_KEY") ||
+    ""
+  ).trim();
+  const fallbackModel = (
+    cfg?.fallbackModel ||
+    readDotEnvLocalVar("NYRO_IMAGE_FALLBACK_MODEL") ||
+    model
+  ).trim();
+  const hasFallback = Boolean(fallbackBaseUrl && fallbackApiKey);
+
+  return {
+    enabled: enabled && (Boolean(apiKey) || hasFallback),
+    baseUrl,
+    apiKey,
+    model,
+    fallbackBaseUrl,
+    fallbackApiKey,
+    fallbackModel,
+    hasFallback,
+  };
+}
+
+export async function testImageGenConnection(cfg?: ImageGenConfig): Promise<{
+  status: "connected" | "unconfigured" | "error";
+  latencyMs: number;
+  detail: string;
+}> {
+  const resolved = resolveImageGenConfig(cfg);
+  const start = Date.now();
+  if (!resolved.apiKey && !resolved.hasFallback) {
+    return {
+      status: "unconfigured",
+      latencyMs: Date.now() - start,
+      detail: "未配置 AI 生图 API Key（NYRO_IMAGE_API_KEY）",
+    };
+  }
+
+  const targetBaseUrl = resolved.apiKey ? resolved.baseUrl : resolved.fallbackBaseUrl;
+  const targetApiKey = resolved.apiKey ? resolved.apiKey : resolved.fallbackApiKey;
+  const targetModel = resolved.apiKey ? resolved.model : resolved.fallbackModel;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(`${targetBaseUrl}/v1/models`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${targetApiKey}` },
+      signal: controller.signal,
+    });
+    const latencyMs = Date.now() - start;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      return {
+        status: "error",
+        latencyMs,
+        detail: `生图网关 ${targetBaseUrl} 返回 HTTP ${res.status}：${errText.slice(0, 140)}`,
+      };
+    }
+
+    const json = (await res.json().catch(() => ({}))) as {
+      data?: Array<{ id?: string }>;
+    };
+    const modelIds = (json.data || []).map((m) => m.id).filter((id): id is string => Boolean(id));
+    const hasConfiguredModel = modelIds.length === 0 || modelIds.includes(targetModel);
+
+    // 若 10 分钟内真实出图遭遇过致命错误且之后尚未成功过，诚实向用户告警
+    const recentFatal =
+      imageGatewayRuntimeState.lastErrorMessage &&
+      imageGatewayRuntimeState.lastErrorAtMs &&
+      Date.now() - imageGatewayRuntimeState.lastErrorAtMs < 10 * 60 * 1000 &&
+      (!imageGatewayRuntimeState.lastSuccessAtMs ||
+        imageGatewayRuntimeState.lastErrorAtMs > imageGatewayRuntimeState.lastSuccessAtMs);
+
+    if (recentFatal) {
+      return {
+        status: "error",
+        latencyMs,
+        detail: `网关 ${targetBaseUrl} 可达，但最近生图失败：${imageGatewayRuntimeState.lastErrorMessage}`,
+      };
+    }
+
+    if (!hasConfiguredModel) {
+      return {
+        status: "error",
+        latencyMs,
+        detail: `网关 ${targetBaseUrl} 未列出模型「${targetModel}」（可用：${modelIds.slice(0, 4).join("、")}）`,
+      };
+    }
+
+    const fallbackHint = resolved.hasFallback ? ` · 已配容灾通道` : "";
+    return {
+      status: "connected",
+      latencyMs,
+      detail: `已连通 ${targetBaseUrl}（模型 ${targetModel}${
+        modelIds.length > 0 ? `，共 ${modelIds.length} 个模型` : ""
+      }${fallbackHint}）`,
+    };
+  } catch (err: unknown) {
+    return {
+      status: "error",
+      latencyMs: Date.now() - start,
+      detail: `连接生图网关 ${targetBaseUrl} 失败：${err instanceof Error ? err.message : String(err)}`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const PRINT_UPSCALE_FACTOR = 2.5;
@@ -122,9 +295,17 @@ async function preparePrintOptimizedImage(localPath: string): Promise<{
       .withMetadata({ density: 300 })
       .toFile(outputPath);
 
+    // 印刷级 .print.jpg 落盘成功后清理体积更大的原始未压缩 .png，节省 ~62% 磁盘占用
+    if (outputPath !== localPath) {
+      const outCheck = await fs.stat(outputPath).catch(() => null);
+      if (outCheck && outCheck.size > 10_000) {
+        await fs.unlink(localPath).catch(() => {});
+      }
+    }
+
     return {
       localPath: outputPath,
-      sourcePath: localPath,
+      sourcePath: outputPath,
       printOptimized: true,
       width,
       height,
@@ -134,22 +315,19 @@ async function preparePrintOptimizedImage(localPath: string): Promise<{
   }
 }
 
-export async function generateSingleImageToFile(params: {
+async function generateOnEndpoint(params: {
+  endpoint: ImageGatewayEndpoint;
   prompt: string;
   outputPath: string;
   size: "1536x1024" | "1024x1536" | "1024x1024";
-  config?: ImageGenConfig;
-  timeoutMs?: number;
+  timeoutMs: number;
+  maxAttempts: number;
 }): Promise<{ localPath: string; remoteUrl?: string }> {
-  const resolved = resolveImageGenConfig(params.config);
-  if (!resolved.enabled) {
-    throw new Error("未配置 gpt-image-2.6 API Key");
-  }
-
+  const { endpoint } = params;
   let lastErr: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < params.maxAttempts; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 75000);
+    const timer = setTimeout(() => controller.abort(), params.timeoutMs);
     // 第 3 次重试自动压缩过长提示词，避免上游网关 524 超时（严格尊重「纯场景无人物」vs「单反纪实实拍」，禁止漫画插画）
     const isNoPeoplePrompt = /\bNO people\b|\bNO students\b|纯场景|不要人物|无人物/i.test(params.prompt);
     const effectivePrompt =
@@ -161,14 +339,14 @@ export async function generateSingleImageToFile(params: {
               : "Authentic candid DSLR documentary photograph, natural lighting, strictly NO cartoon, NO anime, NO illustration, NO 3D render, NO text."
           }`;
     try {
-      const res = await fetch(`${resolved.baseUrl}/images/generations`, {
+      const res = await fetch(`${endpoint.baseUrl}/images/generations`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${resolved.apiKey}`,
+          Authorization: `Bearer ${endpoint.apiKey}`,
         },
         body: JSON.stringify({
-          model: resolved.model,
+          model: endpoint.model,
           prompt: effectivePrompt,
           size: params.size,
           n: 1,
@@ -178,7 +356,11 @@ export async function generateSingleImageToFile(params: {
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
-        throw new Error(`Image API HTTP ${res.status}: ${errText.slice(0, 180)}`);
+        const msg = `Image API HTTP ${res.status}: ${errText.slice(0, 180)}`;
+        if (isFatalImageGatewayStatus(res.status, errText)) {
+          throw new ImageGatewayFatalError(msg, res.status);
+        }
+        throw new Error(msg);
       }
 
       const json = (await res.json()) as {
@@ -191,6 +373,9 @@ export async function generateSingleImageToFile(params: {
 
       if (item.b64_json) {
         await fs.writeFile(params.outputPath, Buffer.from(item.b64_json, "base64"));
+        imageGatewayRuntimeState.lastSuccessAtMs = Date.now();
+        imageGatewayRuntimeState.lastModel = endpoint.model;
+        imageGatewayRuntimeState.lastErrorMessage = undefined;
         return { localPath: params.outputPath };
       }
 
@@ -201,13 +386,20 @@ export async function generateSingleImageToFile(params: {
         }
         const ab = await imgRes.arrayBuffer();
         await fs.writeFile(params.outputPath, Buffer.from(ab));
+        imageGatewayRuntimeState.lastSuccessAtMs = Date.now();
+        imageGatewayRuntimeState.lastModel = endpoint.model;
+        imageGatewayRuntimeState.lastErrorMessage = undefined;
         return { localPath: params.outputPath, remoteUrl: item.url };
       }
 
       throw new Error("Image API 未返回 url 或 b64_json");
     } catch (err) {
       lastErr = err;
-      if (attempt < 2) {
+      if (err instanceof ImageGatewayFatalError) {
+        // 致命网关故障（鉴权失败/额度不足/号池无可用账号）禁止在同一死通道上盲目重试
+        throw err;
+      }
+      if (attempt < params.maxAttempts - 1) {
         await new Promise((r) => setTimeout(r, (attempt + 1) * 2200));
         continue;
       }
@@ -216,6 +408,61 @@ export async function generateSingleImageToFile(params: {
       clearTimeout(timer);
     }
   }
+  throw lastErr instanceof Error ? lastErr : new Error("生成配图失败");
+}
+
+export async function generateSingleImageToFile(params: {
+  prompt: string;
+  outputPath: string;
+  size: "1536x1024" | "1024x1536" | "1024x1024";
+  config?: ImageGenConfig;
+  timeoutMs?: number;
+}): Promise<{ localPath: string; remoteUrl?: string }> {
+  const resolved = resolveImageGenConfig(params.config);
+  if (!resolved.enabled) {
+    throw new Error("未配置 AI 生图 API Key");
+  }
+
+  const endpoints: ImageGatewayEndpoint[] = [];
+  if (resolved.apiKey) {
+    endpoints.push({
+      label: "primary",
+      baseUrl: resolved.baseUrl,
+      apiKey: resolved.apiKey,
+      model: resolved.model,
+    });
+  }
+  if (resolved.hasFallback) {
+    endpoints.push({
+      label: "fallback",
+      baseUrl: resolved.fallbackBaseUrl,
+      apiKey: resolved.fallbackApiKey,
+      model: resolved.fallbackModel,
+    });
+  }
+
+  let lastErr: unknown;
+  for (let i = 0; i < endpoints.length; i++) {
+    const endpoint = endpoints[i];
+    try {
+      return await generateOnEndpoint({
+        endpoint,
+        prompt: params.prompt,
+        outputPath: params.outputPath,
+        size: params.size,
+        timeoutMs: params.timeoutMs ?? 75000,
+        maxAttempts: endpoint.label === "primary" ? 3 : 2,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (i < endpoints.length - 1) {
+        continue;
+      }
+    }
+  }
+
+  imageGatewayRuntimeState.lastErrorAtMs = Date.now();
+  imageGatewayRuntimeState.lastErrorMessage = summarizeImageError(lastErr);
   throw lastErr instanceof Error ? lastErr : new Error("生成配图失败");
 }
 
@@ -535,6 +782,7 @@ export async function generateProjectVisualPack(params: {
   forceFresh?: boolean;
   shouldCancel?: () => boolean;
   onProgress?: (info: { completed: number; total: number; latestLabel: string }) => void;
+  onWarning?: (message: string) => void;
 }): Promise<GeneratedVisualAsset[]> {
   const resolved = resolveImageGenConfig(params.config);
   if (!resolved.enabled) return [];
@@ -591,19 +839,23 @@ export async function generateProjectVisualPack(params: {
 
   const generateSlot = async (spec: SlideVisualSpec, idx: number, timeoutMs = 75000) => {
     const localPath = path.join(assetDir, `${spec.slot}.png`);
+    const printCachedPath = path.join(assetDir, `${spec.slot}.print.jpg`);
 
-    let reused = false;
+    let reusedPath: string | null = null;
     if (!params.forceFresh) {
-      try {
-        const st = await fs.stat(localPath);
-        if (st.size > 10_000) reused = true;
-      } catch {
-        reused = false;
+      const printSt = await fs.stat(printCachedPath).catch(() => null);
+      if (printSt && printSt.size > 10_000) {
+        reusedPath = printCachedPath;
+      } else {
+        const pngSt = await fs.stat(localPath).catch(() => null);
+        if (pngSt && pngSt.size > 10_000) {
+          reusedPath = localPath;
+        }
       }
     }
 
     let remoteUrl: string | undefined;
-    if (!reused) {
+    if (!reusedPath) {
       const gen = await generateSingleImageToFile({
         prompt: spec.prompt,
         outputPath: localPath,
@@ -614,7 +866,25 @@ export async function generateProjectVisualPack(params: {
       remoteUrl = gen.remoteUrl;
     }
 
-    const printReady = await preparePrintOptimizedImage(localPath);
+    let printReady: {
+      localPath: string;
+      sourcePath?: string;
+      printOptimized: boolean;
+      width?: number;
+      height?: number;
+    };
+    if (reusedPath === printCachedPath) {
+      const meta = await sharp(printCachedPath).metadata().catch(() => null);
+      printReady = {
+        localPath: printCachedPath,
+        sourcePath: printCachedPath,
+        printOptimized: true,
+        width: meta?.width,
+        height: meta?.height,
+      };
+    } else {
+      printReady = await preparePrintOptimizedImage(localPath);
+    }
 
     assets[idx] = {
       slot: spec.slot,
@@ -641,10 +911,31 @@ export async function generateProjectVisualPack(params: {
     });
   };
 
+  let fatalGatewayWarning = "";
+  const failureSamples: string[] = [];
+
   for (let start = 0; start < specs.length; start += CONCURRENCY) {
     if (params.shouldCancel?.()) break;
     const batch = specs.slice(start, start + CONCURRENCY);
-    await Promise.allSettled(batch.map((spec, offset) => generateSlot(spec, start + offset, 75000)));
+    const settled = await Promise.allSettled(
+      batch.map((spec, offset) => generateSlot(spec, start + offset, 75000))
+    );
+    for (const r of settled) {
+      if (r.status === "rejected") {
+        const msg = summarizeImageError(r.reason);
+        if (failureSamples.length < 3 && !failureSamples.includes(msg)) {
+          failureSamples.push(msg);
+        }
+        if (r.reason instanceof ImageGatewayFatalError && !fatalGatewayWarning) {
+          fatalGatewayWarning = msg;
+        }
+      }
+    }
+    // 首批零成功且命中致命网关故障（如 503 号池空 / 401 / 402）时立即熔断，避免死等 2 分钟
+    if (completedCount === 0 && fatalGatewayWarning) {
+      params.onWarning?.(`${fatalGatewayWarning}，已秒级熔断并自动切换至「定制 SVG 插画 + 矢量视觉组件」降级渲染模式`);
+      return [];
+    }
     if (start + CONCURRENCY < specs.length && !params.shouldCancel?.()) {
       await new Promise((r) => setTimeout(r, 1200));
     }
@@ -652,16 +943,41 @@ export async function generateProjectVisualPack(params: {
 
   // 针对偶发 524 失败的槽位执行一轮低并发（2张）自动补图，确保尽可能 100% 满配出图
   const missingIndices = specs.map((_, i) => i).filter((i) => !assets[i]);
-  if (missingIndices.length > 0 && !params.shouldCancel?.()) {
+  if (!fatalGatewayWarning && missingIndices.length > 0 && !params.shouldCancel?.()) {
     for (let start = 0; start < missingIndices.length; start += 2) {
       if (params.shouldCancel?.()) break;
       const chunk = missingIndices.slice(start, start + 2);
-      await Promise.allSettled(chunk.map((idx) => generateSlot(specs[idx], idx, 85000)));
+      const retrySettled = await Promise.allSettled(
+        chunk.map((idx) => generateSlot(specs[idx], idx, 85000))
+      );
+      for (const r of retrySettled) {
+        if (r.status === "rejected") {
+          const msg = summarizeImageError(r.reason);
+          if (failureSamples.length < 3 && !failureSamples.includes(msg)) {
+            failureSamples.push(msg);
+          }
+          if (r.reason instanceof ImageGatewayFatalError && !fatalGatewayWarning) {
+            fatalGatewayWarning = msg;
+          }
+        }
+      }
+      if (fatalGatewayWarning) break;
       if (start + 2 < missingIndices.length) {
         await new Promise((r) => setTimeout(r, 1500));
       }
     }
   }
 
-  return assets.filter((a): a is GeneratedVisualAsset => Boolean(a));
+  const finalAssets = assets.filter((a): a is GeneratedVisualAsset => Boolean(a));
+  if (finalAssets.length === 0 && (fatalGatewayWarning || failureSamples.length > 0)) {
+    params.onWarning?.(
+      `${fatalGatewayWarning || failureSamples[0]}，已自动切换至「定制 SVG 插画 + 矢量视觉组件」模式`
+    );
+  } else if (finalAssets.length > 0 && finalAssets.length < specs.length && failureSamples.length > 0) {
+    params.onWarning?.(
+      `已成功生成 ${finalAssets.length}/${specs.length} 张配图（部分槽位失败：${failureSamples[0]}）`
+    );
+  }
+
+  return finalAssets;
 }

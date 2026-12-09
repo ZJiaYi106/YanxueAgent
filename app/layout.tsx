@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { LiquidGlassDefs } from "@/components/ui/LiquidGlassDefs";
 
 export const metadata: Metadata = {
   title: "研学Agent — 智能研学策划工作台",
@@ -15,6 +16,7 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <body className="min-h-screen text-[#151514] antialiased selection:bg-[#FFF9EE] selection:text-[#92400E]">
+        <LiquidGlassDefs />
         {children}
       </body>
     </html>

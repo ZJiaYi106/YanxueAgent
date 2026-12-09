@@ -43,35 +43,44 @@ export async function GET(req: NextRequest) {
       limit: 2,
     });
 
-    return NextResponse.json({
-      ok: true,
-      baseUrl: resolveRagBaseUrl(cfg),
-      status,
-      totalCount: docsResp.totalCount ?? documents.length,
-      indexedCount: docsResp.indexedCount ?? documents.length,
-      wikiCompiledCount: wikiStatus?.compiledCount ?? 0,
-      wikiStatus: includeGraph ? wikiStatus : undefined,
-      recommendedIds: recommended.map((d) => d.id),
-      documents: documents.map((d) => ({
-        id: d.id,
-        filename: d.filename,
-        title: d.title,
-        relativePath: d.relativePath,
-        folder: d.folder || d.category || "综合实践",
-        format: d.format,
-        sizeLabel: d.sizeLabel,
-        pageCount: d.pageCount,
-        category: d.category,
-        region: d.region,
-        days: d.days,
-        audience: d.audience,
-        summary: d.summary,
-        tags: d.tags,
-        treeCount: d.tree?.length || 0,
-        tree: includeGraph ? (d.tree || []).slice(0, 16) : undefined,
-        fileUrl: `${resolveRagBaseUrl(cfg)}${d.fileUrl}`,
-      })),
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        baseUrl: resolveRagBaseUrl(cfg),
+        status,
+        totalCount: docsResp.totalCount ?? documents.length,
+        indexedCount: docsResp.indexedCount ?? documents.length,
+        wikiCompiledCount: wikiStatus?.compiledCount ?? 0,
+        wikiStatus: includeGraph ? wikiStatus : undefined,
+        recommendedIds: recommended.map((d) => d.id),
+        documents: documents.map((d) => ({
+          id: d.id,
+          filename: d.filename,
+          title: d.title,
+          relativePath: d.relativePath,
+          folder: d.folder || d.category || "综合实践",
+          format: d.format,
+          sizeLabel: d.sizeLabel,
+          pageCount: d.pageCount,
+          category: d.category,
+          region: d.region,
+          days: d.days,
+          audience: d.audience,
+          summary: d.summary,
+          tags: d.tags,
+          treeCount: d.tree?.length || 0,
+          tree: includeGraph ? (d.tree || []).slice(0, 16) : undefined,
+          fileUrl: `${resolveRagBaseUrl(cfg)}${d.fileUrl}`,
+        })),
+      },
+      {
+        headers: {
+          "Cache-Control": refresh
+            ? "no-store"
+            : "private, max-age=30, stale-while-revalidate=300",
+        },
+      }
+    );
   } catch (err: unknown) {
     return NextResponse.json(
       {

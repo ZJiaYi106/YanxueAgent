@@ -22,6 +22,7 @@ import { LiquidIcon } from "@/components/ui/LiquidIcon";
 import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { BorderTrail } from "@/components/ui/border-trail";
+import { LiquidGooChips } from "@/components/ui/LiquidGooChips";
 
 interface StudioChatSidebarProps {
   collapsed: boolean;
@@ -101,7 +102,9 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   const stepLabel = msg.step ? STEP_SHORT_NAME[msg.step] : null;
 
   return (
-    <div className={`flex flex-col gap-1.5 ${isUser ? "items-end" : "items-start"}`}>
+    <div
+      className={`perf-scroll-item flex flex-col gap-1.5 ${isUser ? "items-end" : "items-start"}`}
+    >
       <div
         className={`flex items-center gap-1.5 text-[10px] text-[#8C8A84] px-1.5 ${
           isUser ? "flex-row-reverse" : ""
@@ -250,29 +253,22 @@ const ChatComposer = memo(function ChatComposer({
   return (
     <div className="relative z-10 p-3 bg-gradient-to-t from-[#F5F2EC] via-[#F8F6F1]/95 to-transparent border-t border-[#E6E1D7]/90 space-y-2 shrink-0">
       {quickChips.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-          {quickChips.map((chip) => (
-            <button
-              key={chip.label}
-              type="button"
-              disabled={sending || isBusy}
-              onClick={() => {
-                if (chip.action) {
-                  onActionTrigger(chip.action);
-                } else if (chip.prompt) {
-                  setInput(chip.prompt);
-                  requestAnimationFrame(() => {
-                    syncHeight();
-                    textareaRef.current?.focus();
-                  });
-                }
-              }}
-              className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/95 border border-[#E6E1D7] text-[#52524E] shadow-[0_1px_3px_rgba(21,21,20,0.04)] hover:bg-accent hover:border-accent-border hover:text-accent-foreground transition-colors disabled:opacity-45"
-            >
-              {chip.label}
-            </button>
-          ))}
-        </div>
+        <LiquidGooChips
+          chips={quickChips}
+          stepKey={currentStep}
+          disabled={sending || isBusy}
+          onSelect={(chip) => {
+            if (chip.action) {
+              onActionTrigger(chip.action);
+            } else if (chip.prompt) {
+              setInput(chip.prompt);
+              requestAnimationFrame(() => {
+                syncHeight();
+                textareaRef.current?.focus();
+              });
+            }
+          }}
+        />
       )}
 
       {pendingImages.length > 0 && (

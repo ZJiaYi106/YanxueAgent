@@ -51,6 +51,11 @@
   --btn-primary: hsl(var(--primary));
   --btn-primary-hover: hsl(var(--primary-hover));
   --btn-primary-shadow: rgba(184, 90, 43, 0.28);
+
+  /* Liquid Glass 光学氛围变量（可由顶栏液态调色球实时连续插值切换） */
+  --lg-accent-hex: #c97a16;
+  --lg-accent-rgb: 201, 122, 22;
+  --lg-halo-strength: 0.65;
 }
 
 @property --trail-angle {
@@ -81,17 +86,59 @@ body {
   background-size: 22px 22px;
 }
 
-/* 1. 主浮岛容器（顶栏 / 侧栏 / 弹窗） */
+/* 1. 主浮岛容器（顶栏 / 侧栏 / 弹窗 — Liquid Glass 4 层立体内外高光玻璃） */
 .liquid-glass {
   position: relative;
-  background: rgba(255, 255, 255, 0.84);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  border: 1px solid rgba(230, 224, 214, 0.92);
+  transform: translateZ(0);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(248, 247, 245, 0.86) 100%);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow:
-    0 10px 30px -16px rgba(21, 21, 20, 0.14),
-    0 2px 6px -2px rgba(21, 21, 20, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    inset 0 0 0 1.25px rgba(255, 255, 255, 0.95),
+    inset 0 0 8px 1px rgba(132, 141, 160, 0.16),
+    0 11px 26px -10px rgba(28, 37, 54, 0.18),
+    0 1.5px 3.5px rgba(28, 37, 54, 0.06);
+}
+
+/* 通用 4 层液态玻璃表面（组件 3/4/6 同款高性能光学玻璃；纯材质类，绝不覆写 position） */
+.lg-surface {
+  background: linear-gradient(180deg, #fcfcfd 0%, #f6f7f9 100%);
+  box-shadow:
+    inset 0 0 0 1.25px rgba(255, 255, 255, 0.96),
+    inset 0 0 7px 1px rgba(132, 141, 160, 0.2),
+    0 9px 22px -6px rgba(28, 37, 54, 0.18),
+    0 1px 3px rgba(28, 37, 54, 0.07);
+}
+
+/* 紧凑小胶囊专用 4 层液态玻璃（收紧阴影半径，防止在横向滚动条容器内产生上下切影） */
+.lg-chip-surface {
+  background: linear-gradient(180deg, #fcfcfd 0%, #f7f8fa 100%);
+  box-shadow:
+    inset 0 0 0 1.2px rgba(255, 255, 255, 0.96),
+    inset 0 0 5px 0.5px rgba(132, 141, 160, 0.2),
+    0 4px 10px -3px rgba(28, 37, 54, 0.15),
+    0 1px 2px rgba(28, 37, 54, 0.06);
+}
+
+.lg-surface-warm {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(250, 248, 245, 0.95) 100%);
+  box-shadow:
+    inset 0 0 0 1.25px rgba(255, 255, 255, 0.96),
+    inset 0 0 8px 1px rgba(145, 138, 128, 0.15),
+    0 10px 24px -8px rgba(28, 30, 36, 0.15),
+    0 1px 3px rgba(28, 30, 36, 0.06);
+}
+
+/* 动态氛围光晕层（受 --lg-accent-rgb 与 --lg-halo-strength 驱动） */
+.lg-ambient-halo {
+  background: radial-gradient(
+    ellipse 64% 72% at 50% 45%,
+    rgba(var(--lg-accent-rgb), calc(0.16 * var(--lg-halo-strength))) 0%,
+    rgba(var(--lg-accent-rgb), calc(0.06 * var(--lg-halo-strength))) 48%,
+    transparent 76%
+  );
+  pointer-events: none;
 }
 
 .liquid-glass-sheen {
@@ -104,109 +151,141 @@ body {
   position: absolute;
   inset: 0 0 auto 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.92) 50%, transparent 92%);
+  background: linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.96) 50%, transparent 92%);
   pointer-events: none;
   z-index: 2;
 }
 
-/* 2. 六步工作流悬浮凹槽胶囊 */
+/* 2. 六步工作流悬浮凹槽胶囊（Liquid Glass 立体磨砂 Dock） */
 .liquid-glass-pill {
   position: relative;
-  background: rgba(238, 234, 226, 0.82);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(222, 216, 205, 0.95);
+  transform: translateZ(0);
+  background: linear-gradient(180deg, rgba(246, 244, 239, 0.92) 0%, rgba(238, 235, 229, 0.88) 100%);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.8);
   box-shadow:
-    inset 0 1.5px 3px rgba(21, 21, 20, 0.05),
-    0 6px 20px -12px rgba(21, 21, 20, 0.12);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.9),
+    inset 0 1.5px 6px rgba(132, 138, 152, 0.18),
+    0 9px 22px -8px rgba(28, 37, 54, 0.16),
+    0 1px 3px rgba(28, 37, 54, 0.06);
 }
 
 .liquid-refract-backdrop {
-  display: none;
+  position: absolute;
+  inset: -10px 8%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(var(--lg-accent-rgb), calc(0.14 * var(--lg-halo-strength))) 0%,
+    transparent 70%
+  );
+  pointer-events: none;
+  z-index: 0;
 }
 
-/* 3. 主内容卡片（悬浮白纸质感） */
+/* 3. 主内容卡片（悬浮液态白纸质感） */
 .liquid-glass-card {
   position: relative;
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(228, 223, 214, 0.95);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(251, 250, 248, 0.95) 100%);
+  border: 1px solid rgba(232, 227, 219, 0.88);
   box-shadow:
-    0 10px 28px -18px rgba(21, 21, 20, 0.14),
-    0 2px 6px -3px rgba(21, 21, 20, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    inset 0 0 0 1.25px rgba(255, 255, 255, 0.96),
+    inset 0 0 7px 1px rgba(136, 141, 152, 0.12),
+    0 10px 26px -12px rgba(28, 37, 54, 0.15),
+    0 1.5px 3px rgba(28, 37, 54, 0.05);
 }
 
 /* 4. 内嵌子卡 / 气泡 / 输入框 */
 .liquid-glass-subtle {
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid rgba(232, 227, 218, 0.95);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 248, 246, 0.94) 100%);
+  border: 1px solid rgba(234, 230, 223, 0.9);
   box-shadow:
-    0 2px 8px -4px rgba(21, 21, 20, 0.07),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.95),
+    inset 0 0 5px rgba(132, 141, 160, 0.12),
+    0 4px 12px -6px rgba(28, 37, 54, 0.11),
+    0 1px 2px rgba(28, 37, 54, 0.04);
 }
 
-/* 5. 主按钮 / 激活胶囊（暖陶土微渐变 + 内高光） */
+/* 5. 主按钮 / 激活胶囊（暖陶土微渐变 + 玻璃内高光边 + 轻弹手感） */
 .liquid-btn-sky {
   position: relative;
-  background: linear-gradient(180deg, #c66432 0%, #b35425 100%);
+  background: linear-gradient(180deg, #c86735 0%, #b15224 100%);
   color: #ffffff;
-  border: 1px solid #a84d20;
+  border: 1px solid rgba(164, 74, 30, 0.88);
   box-shadow:
-    0 4px 12px -4px rgba(184, 90, 43, 0.42),
-    inset 0 1px 0 rgba(255, 240, 224, 0.28);
-  transition: background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+    inset 0 0 0 1px rgba(255, 238, 220, 0.24),
+    inset 0 1px 0 rgba(255, 246, 234, 0.42),
+    0 7px 16px -6px rgba(184, 90, 43, 0.45),
+    0 1px 2.5px rgba(28, 37, 54, 0.12);
+  transition: background-color 0.16s ease, transform 0.24s cubic-bezier(0.34, 1.4, 0.64, 1), box-shadow 0.18s ease, filter 0.16s ease;
 }
 
 .liquid-btn-sky:hover:not(:disabled) {
-  filter: brightness(0.95);
+  filter: brightness(0.97);
   transform: translateY(-1px);
   box-shadow:
-    0 8px 18px -6px rgba(184, 90, 43, 0.46),
-    inset 0 1px 0 rgba(255, 240, 224, 0.34);
+    inset 0 0 0 1px rgba(255, 242, 226, 0.34),
+    inset 0 1px 0 rgba(255, 250, 240, 0.52),
+    0 10px 22px -7px rgba(184, 90, 43, 0.5),
+    0 2px 4px rgba(28, 37, 54, 0.1);
 }
 
 .liquid-btn-sky:active:not(:disabled) {
-  transform: translateY(0px) scale(0.985);
+  transform: translateY(0px) scale(0.965);
 }
 
-/* 6. 暖金高亮创意按钮（参考图卡片琥珀金边框同款：#FFF9EE + #F5D7A4 + #B45309） */
+/* 6. 暖金高亮创意按钮（琥珀金液态玻璃边框） */
 .liquid-btn-pink-accent {
   position: relative;
-  background: #fff9ee;
+  background: linear-gradient(180deg, #fffbf2 0%, #fef4e0 100%);
   color: #b45309;
   border: 1px solid #f5d7a4;
-  box-shadow: 0 1px 4px -2px rgba(217, 119, 6, 0.14);
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.14s ease;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.88),
+    inset 0 0 6px rgba(217, 119, 6, 0.1),
+    0 4px 12px -5px rgba(217, 119, 6, 0.2);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
 .liquid-btn-pink-accent:hover:not(:disabled) {
-  background: #fef1d6;
+  background: linear-gradient(180deg, #fef5e2 0%, #fde9c2 100%);
   color: #92400e;
   border-color: #ebb96a;
-  transform: translateY(-0.5px);
+  transform: translateY(-1px);
 }
 
 .liquid-btn-pink-accent:active:not(:disabled) {
-  transform: translateY(0px) scale(0.985);
+  transform: translateY(0px) scale(0.965);
 }
 
-/* 7. 次要按钮（参考图「资料库」同款柔和白/暖灰按钮） */
+/* 7. 次要按钮（Liquid Glass 4 层立体白玻璃胶囊） */
 .liquid-btn-ghost {
-  background: #ffffff;
-  border: 1px solid #e6e4df;
+  background: linear-gradient(180deg, #ffffff 0%, #f7f7f8 100%);
+  border: 1px solid rgba(230, 227, 222, 0.92);
   color: #3f3f3c;
-  box-shadow: 0 1px 2px rgba(21, 21, 20, 0.03);
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.96),
+    inset 0 0 5px rgba(132, 141, 160, 0.14),
+    0 4px 11px -5px rgba(28, 37, 54, 0.14),
+    0 1px 2px rgba(28, 37, 54, 0.05);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.18s ease, transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
 .liquid-btn-ghost:hover:not(:disabled) {
-  background: #faf9f6;
-  border-color: #f0cfa0;
+  background: linear-gradient(180deg, #ffffff 0%, #f9f8f5 100%);
+  border-color: rgba(var(--lg-accent-rgb), 0.42);
   color: #151514;
+  transform: translateY(-0.5px);
+  box-shadow:
+    inset 0 0 0 1.25px rgba(255, 255, 255, 0.98),
+    inset 0 0 6px rgba(var(--lg-accent-rgb), 0.12),
+    0 7px 16px -6px rgba(28, 37, 54, 0.18),
+    0 1px 3px rgba(28, 37, 54, 0.06);
 }
 
 .liquid-btn-ghost:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: scale(0.965);
 }
 
 /* 8. 深色影院演播舞台（暖墨炭黑 #141413 衬托 PPT 彩色画面） */
@@ -222,16 +301,25 @@ body {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-gutter: stable;
+  contain: layout style;
 }
 
 .liquid-studio-canvas .rounded-card {
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.96);
-  border-color: rgba(228, 223, 214, 0.95);
+  contain: layout style;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(251, 250, 248, 0.95) 100%);
+  border-color: rgba(232, 227, 219, 0.9);
   box-shadow:
-    0 10px 28px -18px rgba(21, 21, 20, 0.13),
-    0 2px 6px -3px rgba(21, 21, 20, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    inset 0 0 0 1.25px rgba(255, 255, 255, 0.96),
+    inset 0 0 7px 1px rgba(136, 141, 152, 0.11),
+    0 10px 26px -14px rgba(28, 37, 54, 0.15),
+    0 1.5px 3px rgba(28, 37, 54, 0.05);
+}
+
+/* 120Hz 长列表视口外跳过布局与绘制（对话气泡 / 卡片项） */
+.perf-scroll-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
 }
 
 /* 输入框配色（仅过渡边框与阴影，严禁 transition: all 导致 AutoResizeTextarea 改高度时卡顿抖动） */
@@ -439,8 +527,50 @@ body {
 }
 
 .animate-modal-panel {
-  animation: modal-panel-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: modal-panel-in 260ms cubic-bezier(0.34, 1.32, 0.64, 1) both;
   will-change: transform, opacity;
+}
+
+/* Liquid Glass 灵动岛 5 柱正弦波形微动效（组件 6） */
+@keyframes lg-wave-bar {
+  0%, 100% {
+    transform: scaleY(0.38);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.lg-wave-bar {
+  transform-origin: center;
+  animation: lg-wave-bar 0.9s ease-in-out infinite;
+}
+
+/* Liquid Glass 通知划出模糊消散（组件 3） */
+@keyframes lg-toast-dismiss {
+  from {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    filter: blur(7px);
+    transform: translate3d(180px, 0, 0) scale(0.96);
+  }
+}
+
+.lg-toast-dismiss {
+  animation: lg-toast-dismiss 260ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+}
+
+/* Liquid Glass SVG 融球图层辅助 */
+.lg-goo-layer {
+  filter: url(#lg-glass);
+}
+
+.lg-goo-layer-compact {
+  filter: url(#lg-glass-compact);
 }
 
 @keyframes toast-pop-in {
@@ -592,7 +722,9 @@ body {
   .progress-fill-shine::after,
   .text-shimmer,
   .border-trail-ring,
-  .blur-text-segment {
+  .blur-text-segment,
+  .lg-wave-bar,
+  .lg-toast-dismiss {
     animation: none !important;
   }
   .text-shimmer {

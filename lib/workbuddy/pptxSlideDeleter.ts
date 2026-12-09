@@ -130,6 +130,19 @@ export async function deletePptxSlidesFromProject(params: {
     `${safeBase}_before_delete_p${indices.join("-")}_${Date.now()}.pptx`
   );
   await fs.writeFile(backupPath, originalBuf);
+  // 仅保留最近 2 份删页恢复快照，防止 backups/slide-deletions 无限膨胀占满磁盘
+  try {
+    const files = await fs.readdir(backupDir);
+    const sameDeck = files
+      .filter((f) => f.startsWith(`${safeBase}_before_delete_`) && f.endsWith(".pptx"))
+      .sort()
+      .reverse();
+    for (const stale of sameDeck.slice(2)) {
+      await fs.unlink(path.join(backupDir, stale)).catch(() => {});
+    }
+  } catch {
+    // ignore cleanup errors
+  }
   const manifest: SlideDeletionManifest = {
     fileName: target.fileName,
     backupPath,
@@ -177,7 +190,12 @@ export async function restoreLatestDeletedSlides(params: {
   const backupBuf = await fs.readFile(manifest.backupPath);
   if (backupBuf.length < 1000) throw new Error("整页删除快照文件异常，已中止恢复");
 
-  const preUndoPath = `${target.fullPath}.before-undo-delete-${Date.now()}.pptx`;
+  const backupDir = path.join(syncDir, "backups", "slide-deletions");
+  await fs.mkdir(backupDir, { recursive: true });
+  const preUndoPath = path.join(
+    backupDir,
+    `${safeFileBaseName(target.fileName)}_before_undo_${Date.now()}.pptx`
+  );
   await fs.copyFile(target.fullPath, preUndoPath);
   const tmpPath = `${target.fullPath}.${process.pid}.${Date.now()}.restore.tmp`;
   await fs.writeFile(tmpPath, backupBuf);

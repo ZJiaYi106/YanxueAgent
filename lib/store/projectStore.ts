@@ -46,15 +46,25 @@ import {
 import { extractPreferencesFromArchivedProject } from "@/lib/agent/memory";
 import { combineSectionsMarkdown } from "@/lib/agent/generator";
 
-// 节流防抖持久化：避免每次按键都同步执行高开销的 JSON.stringify + localStorage.setItem 阻塞主线程
+// 节流 + 空闲帧（requestIdleCallback）持久化：
+// 绝不在打字或 120Hz 滚动帧期间同步执行 JSON.stringify + localStorage.setItem 阻塞主线程
 const pendingStorageWrites = new Map<string, string>();
 let storageFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let storageIdleId: number | null = null;
 let storageFlushHookBound = false;
 
 function flushPendingStorageWrites() {
   if (storageFlushTimer) {
     clearTimeout(storageFlushTimer);
     storageFlushTimer = null;
+  }
+  if (
+    storageIdleId !== null &&
+    typeof window !== "undefined" &&
+    typeof (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback === "function"
+  ) {
+    (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(storageIdleId);
+    storageIdleId = null;
   }
   if (typeof window === "undefined" || typeof window.localStorage?.setItem !== "function") {
     pendingStorageWrites.clear();
@@ -68,6 +78,27 @@ function flushPendingStorageWrites() {
     }
   });
   pendingStorageWrites.clear();
+}
+
+function scheduleIdleStorageFlush() {
+  if (storageFlushTimer) clearTimeout(storageFlushTimer);
+  storageFlushTimer = setTimeout(() => {
+    storageFlushTimer = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      storageIdleId = win.requestIdleCallback(
+        () => {
+          storageIdleId = null;
+          flushPendingStorageWrites();
+        },
+        { timeout: 1800 }
+      );
+    } else {
+      flushPendingStorageWrites();
+    }
+  }, 850);
 }
 
 function bindStorageFlushHooks() {
@@ -102,8 +133,7 @@ const safeLocalStorage: StateStorage = {
     }
     bindStorageFlushHooks();
     pendingStorageWrites.set(name, value);
-    if (storageFlushTimer) clearTimeout(storageFlushTimer);
-    storageFlushTimer = setTimeout(flushPendingStorageWrites, 400);
+    scheduleIdleStorageFlush();
   },
   removeItem: (name: string): void => {
     pendingStorageWrites.delete(name);
@@ -1811,7 +1841,16 @@ export const useProjectStore = create<ProjectStoreState>()(
       },
       storage: createJSONStorage(() => safeLocalStorage),
       partialize: (state) => ({
-        projects: state.projects,
+        // 裁剪非关键运行日志上限，防止 localStorage 随会话无限膨胀拖慢首屏水合与序列化
+        projects: state.projects.map((p) => ({
+          ...p,
+          toolLogs: p.toolLogs.length > 40 ? p.toolLogs.slice(-40) : p.toolLogs,
+          reasoningTraces:
+            p.reasoningTraces.length > 15 ? p.reasoningTraces.slice(-15) : p.reasoningTraces,
+          reflectionLogs:
+            p.reflectionLogs.length > 10 ? p.reflectionLogs.slice(0, 10) : p.reflectionLogs,
+          messages: p.messages.length > 120 ? p.messages.slice(-120) : p.messages,
+        })),
         currentProjectId: state.currentProjectId,
         settings: state.settings,
         longTermMemories: state.longTermMemories,

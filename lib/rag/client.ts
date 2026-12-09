@@ -1,3 +1,6 @@
+import fs from "fs/promises";
+import path from "path";
+
 export const DEFAULT_RAG_BASE_URL =
   process.env.RAG_KB_BASE_URL || "https://rag.dntai.online";
 
@@ -115,20 +118,124 @@ export interface RagWikiPageDetail {
   markdown: string;
 }
 
-const DOCS_CACHE_TTL_MS = 5 * 60 * 1000;
-const PREVIEW_CACHE_TTL_MS = 15 * 60 * 1000;
+const DOCS_CACHE_TTL_MS = 10 * 60 * 1000;
+const STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const PREVIEW_CACHE_TTL_MS = 30 * 60 * 1000;
 
 interface CacheEntry<T> {
   data: T;
   fetchedAt: number;
 }
 
-const docsCache = new Map<string, CacheEntry<RagDocumentsResponse>>();
-const docsInFlight = new Map<string, Promise<RagDocumentsResponse>>();
-const statusCache = new Map<string, CacheEntry<RagSystemStatus>>();
-const wikiStatusCache = new Map<string, CacheEntry<RagWikiStatusResponse>>();
-const wikiPageCache = new Map<string, CacheEntry<RagWikiPageDetail>>();
-const previewCache = new Map<string, CacheEntry<RagPreviewResponse>>();
+interface RagRuntimeCache {
+  docsCache: Map<string, CacheEntry<RagDocumentsResponse>>;
+  docsInFlight: Map<string, Promise<RagDocumentsResponse>>;
+  statusCache: Map<string, CacheEntry<RagSystemStatus>>;
+  statusInFlight: Map<string, Promise<RagSystemStatus>>;
+  wikiStatusCache: Map<string, CacheEntry<RagWikiStatusResponse>>;
+  wikiStatusInFlight: Map<string, Promise<RagWikiStatusResponse>>;
+  wikiPageCache: Map<string, CacheEntry<RagWikiPageDetail>>;
+  wikiPageInFlight: Map<string, Promise<RagWikiPageDetail | null>>;
+  previewCache: Map<string, CacheEntry<RagPreviewResponse>>;
+  diskLoaded: boolean;
+}
+
+const globalForRag = globalThis as typeof globalThis & { __ragClientCache?: RagRuntimeCache };
+const ragCache: RagRuntimeCache =
+  globalForRag.__ragClientCache ||
+  (globalForRag.__ragClientCache = {
+    docsCache: new Map(),
+    docsInFlight: new Map(),
+    statusCache: new Map(),
+    statusInFlight: new Map(),
+    wikiStatusCache: new Map(),
+    wikiStatusInFlight: new Map(),
+    wikiPageCache: new Map(),
+    wikiPageInFlight: new Map(),
+    previewCache: new Map(),
+    diskLoaded: false,
+  });
+
+const {
+  docsCache,
+  docsInFlight,
+  statusCache,
+  statusInFlight,
+  wikiStatusCache,
+  wikiStatusInFlight,
+  wikiPageCache,
+  wikiPageInFlight,
+  previewCache,
+} = ragCache;
+
+function getRagDiskCachePath(): string {
+  return path.join(process.cwd(), "data", "studio", "rag-cache.json");
+}
+
+async function ensureRagDiskCacheLoaded() {
+  if (ragCache.diskLoaded) return;
+  ragCache.diskLoaded = true;
+  try {
+    const raw = await fs.readFile(getRagDiskCachePath(), "utf-8");
+    const parsed = JSON.parse(raw) as {
+      docs?: Record<string, CacheEntry<RagDocumentsResponse>>;
+      status?: Record<string, CacheEntry<RagSystemStatus>>;
+      wikiStatus?: Record<string, CacheEntry<RagWikiStatusResponse>>;
+      wikiPages?: Record<string, CacheEntry<RagWikiPageDetail>>;
+    };
+    const now = Date.now();
+    if (parsed.docs) {
+      for (const [k, v] of Object.entries(parsed.docs)) {
+        if (v?.data && now - v.fetchedAt < STALE_MAX_AGE_MS) docsCache.set(k, v);
+      }
+    }
+    if (parsed.status) {
+      for (const [k, v] of Object.entries(parsed.status)) {
+        if (v?.data && now - v.fetchedAt < STALE_MAX_AGE_MS) statusCache.set(k, v);
+      }
+    }
+    if (parsed.wikiStatus) {
+      for (const [k, v] of Object.entries(parsed.wikiStatus)) {
+        if (v?.data && now - v.fetchedAt < STALE_MAX_AGE_MS) wikiStatusCache.set(k, v);
+      }
+    }
+    if (parsed.wikiPages) {
+      for (const [k, v] of Object.entries(parsed.wikiPages)) {
+        if (v?.data && now - v.fetchedAt < STALE_MAX_AGE_MS) wikiPageCache.set(k, v);
+      }
+    }
+  } catch {
+    // 尚无本地 RAG SWR 缓存文件
+  }
+}
+
+let ragPersistTimer: ReturnType<typeof setTimeout> | null = null;
+function schedulePersistRagCache() {
+  if (ragPersistTimer) return;
+  ragPersistTimer = setTimeout(() => {
+    ragPersistTimer = null;
+    const toObj = <T,>(m: Map<string, CacheEntry<T>>) => {
+      const out: Record<string, CacheEntry<T>> = {};
+      m.forEach((v, k) => {
+        out[k] = v;
+      });
+      return out;
+    };
+    const payload = {
+      docs: toObj(docsCache),
+      status: toObj(statusCache),
+      wikiStatus: toObj(wikiStatusCache),
+      wikiPages: toObj(wikiPageCache),
+    };
+    const targetPath = getRagDiskCachePath();
+    const tmp = `${targetPath}.${process.pid}.tmp`;
+    void fs
+      .mkdir(path.dirname(targetPath), { recursive: true })
+      .then(() => fs.writeFile(tmp, JSON.stringify(payload), "utf-8"))
+      .then(() => fs.rename(tmp, targetPath))
+      .catch(() => {});
+  }, 500);
+}
 
 export function resolveRagBaseUrl(cfg?: RagClientConfig): string {
   const raw = (cfg?.baseUrl || DEFAULT_RAG_BASE_URL || "").trim();
@@ -197,45 +304,80 @@ export async function fetchRagStatus(
   cfg?: RagClientConfig,
   forceRefresh = false
 ): Promise<RagSystemStatus> {
+  await ensureRagDiskCacheLoaded();
   const base = resolveRagBaseUrl(cfg);
   const cached = statusCache.get(base);
-  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < DOCS_CACHE_TTL_MS) {
+  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+
+  if (!forceRefresh && cached && age < DOCS_CACHE_TTL_MS) {
     return cached.data;
   }
-  const data = await fetchJsonWithTimeout<RagSystemStatus>(`${base}/api/system/status`, cfg);
-  statusCache.set(base, { data, fetchedAt: Date.now() });
-  return data;
+
+  const triggerRefresh = () => {
+    const existing = statusInFlight.get(base);
+    if (existing) return existing;
+    const task = fetchJsonWithTimeout<RagSystemStatus>(`${base}/api/system/status`, cfg)
+      .then((data) => {
+        statusCache.set(base, { data, fetchedAt: Date.now() });
+        schedulePersistRagCache();
+        return data;
+      })
+      .finally(() => statusInFlight.delete(base));
+    statusInFlight.set(base, task);
+    return task;
+  };
+
+  // SWR：存在 24 小时内的真实缓存时 <1ms 秒回，同时后台静默刷新最新状态
+  if (!forceRefresh && cached && age < STALE_MAX_AGE_MS) {
+    void triggerRefresh().catch(() => {});
+    return cached.data;
+  }
+
+  return triggerRefresh().catch((err) => {
+    if (cached) return cached.data;
+    throw err;
+  });
 }
 
 export async function fetchRagDocuments(
   cfg?: RagClientConfig,
   forceRefresh = false
 ): Promise<RagDocumentsResponse> {
+  await ensureRagDiskCacheLoaded();
   const base = resolveRagBaseUrl(cfg);
   const cached = docsCache.get(base);
-  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < DOCS_CACHE_TTL_MS) {
+  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+
+  if (!forceRefresh && cached && age < DOCS_CACHE_TTL_MS) {
     return cached.data;
   }
 
-  const running = docsInFlight.get(base);
-  if (running) return running;
+  const triggerRefresh = () => {
+    const running = docsInFlight.get(base);
+    if (running) return running;
+    const task = fetchJsonWithTimeout<RagDocumentsResponse>(`${base}/api/documents`, cfg)
+      .then((data) => {
+        docsCache.set(base, { data, fetchedAt: Date.now() });
+        schedulePersistRagCache();
+        return data;
+      })
+      .catch((err) => {
+        if (cached) return cached.data;
+        throw err;
+      })
+      .finally(() => {
+        docsInFlight.delete(base);
+      });
+    docsInFlight.set(base, task);
+    return task;
+  };
 
-  const task = fetchJsonWithTimeout<RagDocumentsResponse>(`${base}/api/documents`, cfg)
-    .then((data) => {
-      docsCache.set(base, { data, fetchedAt: Date.now() });
-      return data;
-    })
-    .catch((err) => {
-      // 若曾成功拉取过，短暂抖动时降级返回最近一次缓存的真实文档清单
-      if (cached) return cached.data;
-      throw err;
-    })
-    .finally(() => {
-      docsInFlight.delete(base);
-    });
+  if (!forceRefresh && cached && age < STALE_MAX_AGE_MS) {
+    void triggerRefresh().catch(() => {});
+    return cached.data;
+  }
 
-  docsInFlight.set(base, task);
-  return task;
+  return triggerRefresh();
 }
 
 export async function fetchRagPreview(
@@ -261,14 +403,38 @@ export async function fetchRagWikiStatus(
   cfg?: RagClientConfig,
   forceRefresh = false
 ): Promise<RagWikiStatusResponse> {
+  await ensureRagDiskCacheLoaded();
   const base = resolveRagBaseUrl(cfg);
   const cached = wikiStatusCache.get(base);
-  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < DOCS_CACHE_TTL_MS) {
+  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+
+  if (!forceRefresh && cached && age < DOCS_CACHE_TTL_MS) {
     return cached.data;
   }
-  const data = await fetchJsonWithTimeout<RagWikiStatusResponse>(`${base}/api/wiki/status`, cfg);
-  wikiStatusCache.set(base, { data, fetchedAt: Date.now() });
-  return data;
+
+  const triggerRefresh = () => {
+    const running = wikiStatusInFlight.get(base);
+    if (running) return running;
+    const task = fetchJsonWithTimeout<RagWikiStatusResponse>(`${base}/api/wiki/status`, cfg)
+      .then((data) => {
+        wikiStatusCache.set(base, { data, fetchedAt: Date.now() });
+        schedulePersistRagCache();
+        return data;
+      })
+      .finally(() => wikiStatusInFlight.delete(base));
+    wikiStatusInFlight.set(base, task);
+    return task;
+  };
+
+  if (!forceRefresh && cached && age < STALE_MAX_AGE_MS) {
+    void triggerRefresh().catch(() => {});
+    return cached.data;
+  }
+
+  return triggerRefresh().catch((err) => {
+    if (cached) return cached.data;
+    throw err;
+  });
 }
 
 export async function fetchRagWikiPage(
@@ -276,20 +442,38 @@ export async function fetchRagWikiPage(
   name: string,
   cfg?: RagClientConfig
 ): Promise<RagWikiPageDetail | null> {
+  await ensureRagDiskCacheLoaded();
   const base = resolveRagBaseUrl(cfg);
   const cacheKey = `${base}::${kind}:${name}`;
   const cached = wikiPageCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < PREVIEW_CACHE_TTL_MS) {
+  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+
+  if (cached && age < PREVIEW_CACHE_TTL_MS) {
     return cached.data;
   }
-  try {
+
+  const triggerRefresh = () => {
+    const running = wikiPageInFlight.get(cacheKey);
+    if (running) return running;
     const url = `${base}/api/wiki/page?kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
-    const data = await fetchJsonWithTimeout<RagWikiPageDetail>(url, cfg);
-    wikiPageCache.set(cacheKey, { data, fetchedAt: Date.now() });
-    return data;
-  } catch {
-    return null;
+    const task = fetchJsonWithTimeout<RagWikiPageDetail>(url, cfg)
+      .then((data) => {
+        wikiPageCache.set(cacheKey, { data, fetchedAt: Date.now() });
+        schedulePersistRagCache();
+        return data;
+      })
+      .catch(() => cached?.data ?? null)
+      .finally(() => wikiPageInFlight.delete(cacheKey));
+    wikiPageInFlight.set(cacheKey, task);
+    return task;
+  };
+
+  if (cached && age < STALE_MAX_AGE_MS) {
+    void triggerRefresh();
+    return cached.data;
   }
+
+  return triggerRefresh();
 }
 
 export async function downloadRagFile(
