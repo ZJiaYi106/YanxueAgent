@@ -12,12 +12,13 @@ export interface TargetPptxMatch {
 }
 
 /**
- * 根据当前所处步骤（Step 5=研学手册，Step 4=研学方案）与用户话语中的显式指向，
+ * 根据当前所处步骤（Step 5=研学手册，Step 4=研学方案）、展播厅当前打开的文件版本与用户话语中的显式指向，
  * 精准锁定收件箱中应当被左侧 AI 对话协同修改的真实 .pptx 文件，彻底杜绝「在手册页误改了方案」或反之！
  */
 export async function findTargetPptxFileForProject(
   project: Project,
-  hintText = ""
+  hintText = "",
+  preferredFileName?: string | null
 ): Promise<TargetPptxMatch | null> {
   const { inboxDir } = getWorkBuddyPaths();
   let inboxFiles: string[] = [];
@@ -32,14 +33,13 @@ export async function findTargetPptxFileForProject(
   if (inboxFiles.length === 0) return null;
 
   const text = hintText || "";
+  const explicitKind: "handbook" | "proposal" | null = /(手册|学生用书|学生版|小册子|任务单)/.test(text)
+    ? "handbook"
+    : /(研学方案|方案\s*ppt|汇报方案|汇报\s*ppt)/i.test(text)
+    ? "proposal"
+    : null;
   const desiredKind: "handbook" | "proposal" =
-    /(手册|学生用书|学生版|小册子|任务单)/.test(text)
-      ? "handbook"
-      : /(研学方案|方案\s*ppt|汇报方案|汇报\s*ppt)/i.test(text)
-      ? "proposal"
-      : project.currentStep === 5
-      ? "handbook"
-      : "proposal";
+    explicitKind || (project.currentStep === 5 ? "handbook" : "proposal");
 
   const withStats = await Promise.all(
     inboxFiles.map(async (f) => {
@@ -48,7 +48,6 @@ export async function findTargetPptxFileForProject(
       const isHandbookFile = /(手册|handbook)/i.test(f);
       const kind: "handbook" | "proposal" = isHandbookFile ? "handbook" : "proposal";
       const matchesKind = kind === desiredKind;
-      const matchesProject = project.name ? f.includes(project.name.slice(0, 8)) : false;
       const ownerProjectId = await getWorkBuddyArtifactProjectId(f);
       return {
         fileName: f,
@@ -61,6 +60,24 @@ export async function findTargetPptxFileForProject(
       };
     })
   );
+
+  // 若用户未显式指明切换另一类文档，优先锁定展播厅当前正在浏览的具体 .pptx 文件版本
+  if (preferredFileName) {
+    const preferredMatch = withStats.find(
+      (f) =>
+        f.ownedByCurrentProject &&
+        f.fileName === preferredFileName &&
+        (!explicitKind || f.kind === explicitKind)
+    );
+    if (preferredMatch) {
+      return {
+        fileName: preferredMatch.fileName,
+        fullPath: preferredMatch.fullPath,
+        kind: preferredMatch.kind,
+        mtimeMs: preferredMatch.mtimeMs,
+      };
+    }
+  }
 
   const ownedCandidates = withStats.filter((f) => f.ownedByCurrentProject && f.matchesKind);
   ownedCandidates.sort((a, b) => b.mtimeMs - a.mtimeMs);

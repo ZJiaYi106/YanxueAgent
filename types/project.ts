@@ -320,6 +320,8 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  /** 随消息附带的截图/图片展示缩略图（data:image/...），供聊天气泡与历史记录回显 */
+  images?: string[];
   createdAt: string;
   step?: StepId;
   actionButtons?: ChatActionButton[];

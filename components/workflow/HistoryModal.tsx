@@ -17,7 +17,6 @@ import {
   Compass,
   User,
   Layers,
-  ChevronUp,
   ChevronDown,
   Sprout,
   Flag,
@@ -86,11 +85,11 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
   const [keyword, setKeyword] = useState("");
   const [stackExpanded, setStackExpanded] = useState(false);
   const [stackHovered, setStackHovered] = useState(false);
-  const [stackTransitioning, setStackTransitioning] = useState(false);
   const [dismissingId, setDismissingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   // 动态测量每张堆叠卡的真实高度，保证长标题换行时不重叠、展开/收起丝滑无缝
+  const projectsScrollRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [cardHeights, setCardHeights] = useState<Record<string, number>>({});
 
@@ -98,7 +97,6 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
     if (open) {
       setStackExpanded(false);
       setStackHovered(false);
-      setStackTransitioning(false);
     }
   }, [open]);
 
@@ -147,9 +145,10 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
   const effectiveExpanded = isSearching || stackExpanded || otherProjects.length <= 1;
 
   const triggerStackToggle = (nextExpanded: boolean) => {
-    setStackTransitioning(true);
     setStackExpanded(nextExpanded);
-    window.setTimeout(() => setStackTransitioning(false), 420);
+    if (!nextExpanded && projectsScrollRef.current && projectsScrollRef.current.scrollTop > 0) {
+      projectsScrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   const handleConfirmDelete = () => {
@@ -201,7 +200,12 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
 
   return (
     <>
-      <ModalShell open={open} onClose={onClose} ariaLabel="历史项目与对话记录">
+      <ModalShell
+        open={open}
+        onClose={onClose}
+        ariaLabel="历史项目与对话记录"
+        panelClassName="h-[min(680px,84vh)]"
+      >
         {/* 顶部标题与双栏切换 */}
         <div className="px-6 py-4 border-b border-[#EFECE6] bg-white/95 flex items-center justify-between gap-4 shrink-0">
           <div className="inline-flex p-1 rounded-full bg-[#F5F4F0] border border-[#E8E6E1]">
@@ -232,7 +236,10 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
 
         {/* Tab 1：当前项目的完整历史对话内容 */}
         {tab === "messages" && (
-          <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-[#F4F3F0]">
+          <div
+            className="flex-1 overflow-y-auto scroll-panel pl-6 pr-4 py-6 space-y-4 bg-[#F4F3F0]"
+            style={{ scrollbarGutter: "stable" }}
+          >
             {project.messages.length === 0 ? (
               <div className="text-center py-14 text-xs text-[#8C8A84]">当前项目暂无历史对话</div>
             ) : (
@@ -257,13 +264,28 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
                           : "lg-surface text-[#151514] rounded-tl-sm"
                       }`}
                     >
-                      {isUser ? (
-                        <p className="whitespace-pre-wrap">{msg.content}</p>
-                      ) : (
-                        <div className="prose-study text-xs [&_p]:mb-1.5 [&_p:last-child]:mb-0">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                      {Array.isArray(msg.images) && msg.images.length > 0 && (
+                        <div className={`flex flex-wrap gap-1.5 ${msg.content ? "mb-2" : ""}`}>
+                          {msg.images.map((src, idx) => (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              key={idx}
+                              src={src}
+                              alt={`历史附图 ${idx + 1}`}
+                              loading="lazy"
+                              className="max-h-36 w-auto max-w-full object-contain rounded-lg bg-white border border-black/10"
+                            />
+                          ))}
                         </div>
                       )}
+                      {msg.content &&
+                        (isUser ? (
+                          <p className="whitespace-pre-wrap">{msg.content}</p>
+                        ) : (
+                          <div className="prose-study text-xs [&_p]:mb-1.5 [&_p:last-child]:mb-0">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                          </div>
+                        ))}
                     </div>
                   </div>
                 );
@@ -287,7 +309,11 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 bg-[#F3F2EE]">
+            <div
+              ref={projectsScrollRef}
+              className="flex-1 overflow-y-auto scroll-panel pl-6 pr-4 py-5 space-y-5 bg-[#F3F2EE]"
+              style={{ scrollbarGutter: "stable" }}
+            >
               {filteredProjects.length === 0 ? (
                 <div className="text-center py-12 text-xs text-[#8C8A84]">未找到匹配的历史研学项目</div>
               ) : (
@@ -384,13 +410,18 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
                   {otherProjects.length > 0 && (
                     <div className="space-y-2.5 pb-2">
                       <div className="flex items-center justify-between px-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] font-bold tracking-wide text-[#52524E] inline-flex items-center gap-1.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[11px] font-bold tracking-wide text-[#52524E] inline-flex items-center gap-1.5 shrink-0">
                             <Layers className="w-3.5 h-3.5 text-[#8A8F99]" />
                             历史项目堆叠（{otherProjects.length}）
                           </span>
-                          {!effectiveExpanded && otherProjects.length > 1 && (
-                            <span className="text-[10.5px] text-[#8A8F99]">
+                          {otherProjects.length > 1 && (
+                            <span
+                              aria-hidden={effectiveExpanded}
+                              className={`text-[10.5px] text-[#8A8F99] truncate transition-opacity duration-200 ${
+                                effectiveExpanded ? "opacity-0 pointer-events-none" : "opacity-100"
+                              }`}
+                            >
                               点击堆叠卡展开全部
                             </span>
                           )}
@@ -400,19 +431,36 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
                           <button
                             type="button"
                             onClick={() => triggerStackToggle(!effectiveExpanded)}
-                            className="lg-surface inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#3F3F3C] hover:text-[#151514] transition-transform duration-200 active:scale-95"
+                            aria-expanded={effectiveExpanded}
+                            className="lg-surface inline-flex items-center justify-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#3F3F3C] hover:text-[#151514] transition-transform duration-200 active:scale-95 shrink-0"
                           >
-                            {effectiveExpanded ? (
-                              <>
-                                <ChevronUp className="w-3.5 h-3.5" />
-                                收起堆叠
-                              </>
-                            ) : (
-                              <>
-                                <ChevronDown className="w-3.5 h-3.5" />
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                effectiveExpanded ? "rotate-180" : "rotate-0"
+                              }`}
+                            />
+                            <span className="inline-grid">
+                              <span
+                                aria-hidden={effectiveExpanded}
+                                className={`col-start-1 row-start-1 whitespace-nowrap tabular-nums transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                  effectiveExpanded
+                                    ? "opacity-0 -translate-y-1 pointer-events-none"
+                                    : "opacity-100 translate-y-0"
+                                }`}
+                              >
                                 展开全部 ({otherProjects.length})
-                              </>
-                            )}
+                              </span>
+                              <span
+                                aria-hidden={!effectiveExpanded}
+                                className={`col-start-1 row-start-1 whitespace-nowrap tabular-nums transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                  effectiveExpanded
+                                    ? "opacity-100 translate-y-0"
+                                    : "opacity-0 translate-y-1 pointer-events-none"
+                                }`}
+                              >
+                                收起全部 ({otherProjects.length})
+                              </span>
+                            </span>
                           </button>
                         )}
                       </div>
@@ -425,7 +473,7 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
                         className="relative"
                         style={{
                           height: `${effectiveExpanded ? totalExpandedH : collapsedStackH}px`,
-                          transition: "height 440ms cubic-bezier(0.34, 1.2, 0.64, 1)",
+                          transition: "height 320ms cubic-bezier(0.22, 1, 0.36, 1)",
                         }}
                       >
                         {otherProjects.map((proj, idx) => {
@@ -482,11 +530,8 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
                                 transformOrigin: "top center",
                                 opacity,
                                 pointerEvents: clickable ? "auto" : "none",
-                                filter:
-                                  !effectiveExpanded && stackTransitioning && idx > 0
-                                    ? "blur(2.4px)"
-                                    : "blur(0px)",
-                                transition: `transform 460ms cubic-bezier(0.34, 1.24, 0.64, 1) ${delayMs}ms, opacity 280ms ease ${delayMs}ms, filter 260ms ease`,
+                                willChange: "transform, opacity",
+                                transition: `transform 420ms cubic-bezier(0.22, 1, 0.36, 1) ${delayMs}ms, opacity 260ms ease ${delayMs}ms`,
                               }}
                               className={`lg-surface rounded-[22px] p-4 flex items-center justify-between gap-4 ${
                                 !effectiveExpanded ? "cursor-pointer select-none" : ""

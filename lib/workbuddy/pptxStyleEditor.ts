@@ -242,11 +242,16 @@ export async function applyPptxSlideStyleEdit(params: {
   project: Project;
   intent: SlideStyleEditIntent;
   imageConfig?: ImageGenConfig;
+  preferredFileName?: string | null;
 }): Promise<ApplySlideStyleEditResult> {
-  const { project, intent, imageConfig } = params;
+  const { project, intent, imageConfig, preferredFileName } = params;
   const { syncDir } = getWorkBuddyPaths();
 
-  const targetFile = await findTargetPptxFileForProject(project, intent.instruction);
+  const targetFile = await findTargetPptxFileForProject(
+    project,
+    intent.instruction,
+    preferredFileName
+  );
   if (!targetFile) {
     throw new Error("收件箱中暂无可修改的 .pptx 成品，请先生成 PPT 后再调整页面主题或背景色。");
   }

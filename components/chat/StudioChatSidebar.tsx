@@ -1,6 +1,7 @@
 "use client";
 
 import React, { memo, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -14,9 +15,12 @@ import {
   MessageSquareText,
   ImagePlus,
   X,
+  ZoomIn,
+  Crosshair,
 } from "lucide-react";
 import { ChatActionButton, ChatMessage, StepId } from "@/types/project";
 import { useProjectStore } from "@/lib/store/projectStore";
+import { useStageViewportStore } from "@/lib/store/stageViewportStore";
 import { generateId } from "@/lib/utils";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
 import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
@@ -86,6 +90,67 @@ const STEP_QUICK_CHIPS: Record<StepId, Array<{ label: string; prompt?: string; a
 
 const REMARK_PLUGINS = [remarkGfm];
 
+interface PreparedChatImage {
+  /** 高清图（长边≤1568px），发给多模态大模型精准识图 */
+  fullUrl: string;
+  /** 轻量高清展示图（长边≤720px），存入聊天气泡与本地持久化 */
+  thumbUrl: string;
+}
+
+/**
+ * 聊天气泡图片点击放大预览灯箱（Portal 挂载到 body，支持 Esc / 点击遮罩关闭）
+ */
+function ChatImageLightbox({
+  src,
+  onClose,
+}: {
+  src: string | null;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!src) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [src, onClose]);
+
+  if (!src || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[120] bg-black/72 backdrop-blur-md flex items-center justify-center p-6 animate-fade-in"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="查看附图大图"
+    >
+      <div
+        className="relative max-w-[90vw] max-h-[88vh] flex items-center justify-center"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute -top-3.5 -right-3.5 z-10 w-8 h-8 rounded-full bg-white text-[#151514] shadow-lg border border-black/10 flex items-center justify-center hover:scale-105 transition-transform"
+          title="关闭预览 (Esc)"
+          aria-label="关闭预览"
+        >
+          <X className="w-4 h-4" strokeWidth={2.2} />
+        </button>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={src}
+          alt="对话附图预览"
+          className="max-w-[88vw] max-h-[84vh] w-auto h-auto object-contain rounded-2xl bg-white shadow-2xl border border-white/40"
+        />
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 /**
  * 独立 memo 化的单条消息气泡：打字或流式输出新消息时，历史 Markdown 气泡零重解析、零重绘
  */
@@ -93,13 +158,16 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   msg,
   disabled,
   onActionTrigger,
+  onPreviewImage,
 }: {
   msg: ChatMessage;
   disabled: boolean;
   onActionTrigger: (action: string, payload?: Record<string, unknown>) => void;
+  onPreviewImage: (src: string) => void;
 }) {
   const isUser = msg.role === "user";
   const stepLabel = msg.step ? STEP_SHORT_NAME[msg.step] : null;
+  const msgImages = Array.isArray(msg.images) ? msg.images.filter(Boolean) : [];
 
   return (
     <div
@@ -123,6 +191,44 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
           isUser ? "liquid-btn-sky rounded-tr-md" : "liquid-glass-subtle text-[#151514] rounded-tl-md"
         }`}
       >
+        {msgImages.length > 0 && (
+          <div
+            className={`${msg.content ? "mb-2" : ""} ${
+              msgImages.length === 1 ? "flex" : "grid grid-cols-2 gap-1.5"
+            }`}
+          >
+            {msgImages.map((src, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => onPreviewImage(src)}
+                title="点击放大查看图片"
+                className={`group relative overflow-hidden rounded-xl border transition-transform hover:scale-[1.01] focus:outline-none ${
+                  isUser
+                    ? "border-white/35 bg-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.16)]"
+                    : "border-[#E5E3DD] bg-white shadow-xs"
+                } ${msgImages.length === 1 ? "max-w-full" : "w-full h-24"}`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={src}
+                  alt={`附图 ${idx + 1}`}
+                  loading="lazy"
+                  decoding="async"
+                  className={
+                    msgImages.length === 1
+                      ? "max-h-48 w-auto max-w-full object-contain block"
+                      : "w-full h-full object-cover block"
+                  }
+                />
+                <span className="pointer-events-none absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-black/55 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center backdrop-blur-xs">
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
         {msg.content ? (
           isUser ? (
             <p className="whitespace-pre-wrap break-words font-medium">{msg.content}</p>
@@ -131,14 +237,14 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
               <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>{msg.content}</ReactMarkdown>
             </div>
           )
-        ) : (
+        ) : !isUser ? (
           <span className="inline-flex items-center gap-2 text-xs py-0.5">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-foreground" strokeWidth={1.75} />
             <TextShimmer tone="warm" duration={1.9}>
               正在思考并执行您的指令...
             </TextShimmer>
           </span>
-        )}
+        ) : null}
       </div>
 
       {!isUser && msg.actionButtons && msg.actionButtons.length > 0 && (
@@ -175,41 +281,73 @@ const ChatComposer = memo(function ChatComposer({
   isBusy,
   onSend,
   onActionTrigger,
+  onPreviewImage,
 }: {
   currentStep: StepId;
   sending: boolean;
   isBusy: boolean;
-  onSend: (text: string, images: string[]) => void;
+  onSend: (text: string, images: PreparedChatImage[]) => void;
   onActionTrigger: (action: string, payload?: Record<string, unknown>) => void;
+  onPreviewImage: (src: string) => void;
 }) {
   const [input, setInput] = useState("");
-  const [pendingImages, setPendingImages] = useState<string[]>([]);
+  const [pendingImages, setPendingImages] = useState<PreparedChatImage[]>([]);
+  const [dragOver, setDragOver] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const quickChips = STEP_QUICK_CHIPS[currentStep] || [];
+  const activeStage = useStageViewportStore((s) => s.activeStage);
+  const followStageEnabled = useStageViewportStore((s) => s.followStageEnabled);
+  const setFollowStageEnabled = useStageViewportStore((s) => s.setFollowStageEnabled);
+  const showStageFocusPill = Boolean(activeStage && (currentStep === 4 || currentStep === 5));
 
-  // 图片压缩：长边≤1568px、JPEG 0.85——兼顾视觉识别精度与请求体积
-  const compressImageFile = useCallback((file: File): Promise<string> => {
+  // 图片双规格白底压缩：
+  // - fullUrl（长边≤1568px, JPEG 0.85）：发给多模态大模型看清截图中每一个字
+  // - thumbUrl（长边≤720px, JPEG 0.80）：存进气泡与历史记录，既清晰又仅占 ~25KB
+  // 关键：绘制前先铺纯白底，避免 macOS 透明 PNG 截图转 JPEG 时透明区域变黑！
+  const compressImageFile = useCallback((file: File): Promise<PreparedChatImage> => {
     return new Promise((resolve, reject) => {
-      const img = new Image();
-      const objUrl = URL.createObjectURL(file);
-      img.onload = () => {
-        URL.revokeObjectURL(objUrl);
-        const maxEdge = 1568;
-        const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
+      const renderScaled = (img: HTMLImageElement, maxEdge: number, quality: number): string => {
+        const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round((img.width || 1) * scale));
+        const h = Math.max(1, Math.round((img.height || 1) * scale));
         const canvas = document.createElement("canvas");
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("canvas unavailable"));
+        if (!ctx) throw new Error("canvas unavailable");
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL("image/jpeg", 0.85));
+        return canvas.toDataURL("image/jpeg", quality);
+      };
+
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        try {
+          const fullUrl = renderScaled(img, 1568, 0.85);
+          const thumbUrl = renderScaled(img, 720, 0.8);
+          resolve({ fullUrl, thumbUrl });
+        } catch (err) {
+          reject(err);
+        }
       };
       img.onerror = () => {
         URL.revokeObjectURL(objUrl);
-        reject(new Error("图片读取失败"));
+        // 兜底：若浏览器对特殊剪贴板编码 blob 解码失败，直接用 FileReader 读原 data URL
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === "string" ? reader.result : "";
+          if (dataUrl.startsWith("data:image/")) {
+            resolve({ fullUrl: dataUrl, thumbUrl: dataUrl });
+          } else {
+            reject(new Error("图片读取失败"));
+          }
+        };
+        reader.onerror = () => reject(new Error("图片读取失败"));
+        reader.readAsDataURL(file);
       };
       img.src = objUrl;
     });
@@ -217,18 +355,58 @@ const ChatComposer = memo(function ChatComposer({
 
   const addImageFiles = useCallback(
     async (files: File[]) => {
-      const imageFiles = files.filter((f) => f.type.startsWith("image/"));
+      const imageFiles = files.filter(
+        (f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(f.name || "")
+      );
       if (imageFiles.length === 0) return;
       const compressed = await Promise.all(imageFiles.map((f) => compressImageFile(f).catch(() => null)));
       setPendingImages((prev) => {
         const next = [...prev];
-        for (const url of compressed) {
-          if (url && next.length < 4) next.push(url);
+        for (const item of compressed) {
+          if (item && next.length < 4) next.push(item);
         }
         return next;
       });
     },
     [compressImageFile]
+  );
+
+  // 兼容 macOS 微信/预览/截图工具/Safari/Chrome 多种剪贴板结构（items + files 双路提取）
+  const extractClipboardImages = useCallback((clipboard: DataTransfer | null | undefined): File[] => {
+    if (!clipboard) return [];
+    const collected: File[] = [];
+    const seenSig = new Set<string>();
+    const pushIfNew = (file: File | null) => {
+      if (!file) return;
+      if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name || "")) return;
+      const sig = `${file.size}_${file.type}_${file.name}`;
+      if (seenSig.has(sig)) return;
+      seenSig.add(sig);
+      collected.push(file);
+    };
+    for (const item of Array.from(clipboard.items || [])) {
+      if (item.kind === "file" && (item.type.startsWith("image/") || !item.type)) {
+        pushIfNew(item.getAsFile());
+      }
+    }
+    for (const file of Array.from(clipboard.files || [])) {
+      pushIfNew(file);
+    }
+    return collected;
+  }, []);
+
+  const handlePasteEvent = useCallback(
+    (e: React.ClipboardEvent) => {
+      const files = extractClipboardImages(e.clipboardData);
+      if (files.length === 0) return;
+      const plainText = (e.clipboardData?.getData("text/plain") || "").trim();
+      // 若剪贴板只含图片或仅附带图片文件名，阻止默认粘贴避免文本框被塞入 "image.png"
+      if (!plainText || /^[^\s]+\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(plainText)) {
+        e.preventDefault();
+      }
+      addImageFiles(files);
+    },
+    [extractClipboardImages, addImageFiles]
   );
 
   const syncHeight = useCallback(() => {
@@ -247,11 +425,27 @@ const ChatComposer = memo(function ChatComposer({
     if (textareaRef.current) {
       textareaRef.current.style.height = "38px";
     }
-    onSend(trimmed || "（看图）请理解这张图片的内容并回应", imgs);
+    onSend(trimmed, imgs);
   }, [input, pendingImages, sending, isBusy, onSend]);
 
   return (
-    <div className="relative z-10 p-3 bg-gradient-to-t from-[#F5F2EC] via-[#F8F6F1]/95 to-transparent border-t border-[#E6E1D7]/90 space-y-2 shrink-0">
+    <div
+      onPaste={handlePasteEvent}
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
+          e.preventDefault();
+          if (!dragOver) setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (files.length > 0) addImageFiles(files);
+      }}
+      className="relative z-10 p-3 bg-gradient-to-t from-[#F5F2EC] via-[#F8F6F1]/95 to-transparent border-t border-[#E6E1D7]/90 space-y-2 shrink-0"
+    >
       {quickChips.length > 0 && (
         <LiquidGooChips
           chips={quickChips}
@@ -271,28 +465,82 @@ const ChatComposer = memo(function ChatComposer({
         />
       )}
 
-      {pendingImages.length > 0 && (
-        <div className="flex items-center gap-1.5 flex-wrap px-1">
-          {pendingImages.map((url, i) => (
-            <div key={i} className="relative group w-11 h-11 rounded-lg overflow-hidden border border-[#E5E3DD] shadow-xs">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={url} alt={`附图${i + 1}`} className="w-full h-full object-cover" />
-              <button
-                type="button"
-                onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}
-                className="absolute inset-0 bg-black/45 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
-                title="移除"
-                aria-label="移除附图"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={2.2} />
-              </button>
-            </div>
-          ))}
-          <span className="text-[10px] text-muted-foreground">{pendingImages.length} 张图片待发送</span>
+      {showStageFocusPill && activeStage && (
+        <div className="flex items-center justify-between gap-2 px-1">
+          <button
+            type="button"
+            onClick={() => setFollowStageEnabled(!followStageEnabled)}
+            title={
+              followStageEnabled
+                ? "当前未指定页码时，修改指令将自动偏向展播厅此页（明确说「第X页」或贴其他页截图仍按实际指向执行）。点击可暂停跟随"
+                : "已暂停展播厅页码偏向，点击恢复自动跟随"
+            }
+            className={`max-w-full inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition-all ${
+              followStageEnabled
+                ? "bg-[#FFF9EE] border-[#F5D7A4] text-[#92400E] hover:bg-[#FEF1D6]"
+                : "bg-white/75 border-[#E5E3DD] text-[#8C8A84] hover:text-[#52524E]"
+            }`}
+          >
+            <Crosshair
+              className={`w-3 h-3 shrink-0 ${followStageEnabled ? "text-[#C97A16]" : "text-[#A8A29E]"}`}
+            />
+            <span className="truncate">
+              {followStageEnabled ? (
+                <>
+                  {activeStage.viewMode === "list" ? "平铺主视偏向" : "展播厅偏向"}：
+                  {activeStage.kind === "handbook" ? "手册" : "方案"}第 {activeStage.slideNumber} 页
+                  {activeStage.viewMode === "list" && activeStage.totalSlides > 1
+                    ? `（占比 ${Math.round(activeStage.visibleRatio * 100)}%）`
+                    : activeStage.slideTitle
+                    ? ` · ${activeStage.slideTitle.slice(0, 10)}`
+                    : ""}
+                </>
+              ) : (
+                "已暂停展播厅页码偏向 · 点击恢复"
+              )}
+            </span>
+          </button>
         </div>
       )}
 
-      <div className="relative bg-white rounded-[22px] border border-[#E2DDD3] focus-within:border-ring focus-within:ring-2 focus-within:ring-accent-border/50 transition-all p-2 flex items-end gap-2 shadow-[0_8px_22px_-12px_rgba(21,21,20,0.16),inset_0_1px_0_rgba(255,255,255,0.95)] overflow-hidden">
+      {pendingImages.length > 0 && (
+        <div className="flex items-center gap-2 flex-wrap px-1">
+          {pendingImages.map((img, i) => (
+            <div
+              key={i}
+              className="relative group w-14 h-14 rounded-xl overflow-hidden border border-[#E2DDD3] bg-white shadow-xs"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={img.thumbUrl}
+                alt={`附图${i + 1}`}
+                onClick={() => onPreviewImage(img.fullUrl)}
+                className="w-full h-full object-cover cursor-zoom-in"
+              />
+              <button
+                type="button"
+                onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}
+                className="absolute top-0.5 right-0.5 w-4.5 h-4.5 rounded-full bg-black/65 text-white hover:bg-black/85 transition-colors flex items-center justify-center shadow-xs"
+                title="移除附图"
+                aria-label="移除附图"
+              >
+                <X className="w-3 h-3" strokeWidth={2.4} />
+              </button>
+            </div>
+          ))}
+          <span className="text-[10.5px] text-muted-foreground font-medium">
+            {pendingImages.length} 张截图已就绪 · 发送后将附在对话气泡中
+          </span>
+        </div>
+      )}
+
+      <div
+        className={`relative bg-white rounded-[22px] border transition-all p-2 flex items-end gap-2 shadow-[0_8px_22px_-12px_rgba(21,21,20,0.16),inset_0_1px_0_rgba(255,255,255,0.95)] overflow-hidden ${
+          dragOver
+            ? "border-[#B85A2B] ring-2 ring-[#E8963F]/40 bg-[#FFFDF9]"
+            : "border-[#E2DDD3] focus-within:border-ring focus-within:ring-2 focus-within:ring-accent-border/50"
+        }`}
+      >
         <BorderTrail active={sending || isBusy} duration={3.2} borderWidth={1.5} />
         <input
           ref={fileInputRef}
@@ -310,7 +558,7 @@ const ChatComposer = memo(function ChatComposer({
           type="button"
           disabled={sending || isBusy}
           onClick={() => fileInputRef.current?.click()}
-          title="添加图片（也可直接粘贴截图）"
+          title="添加图片（也可直接 Cmd+V 粘贴或拖入截图）"
           aria-label="添加图片"
           className="relative z-10 shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-accent-foreground hover:bg-accent transition-colors disabled:opacity-40"
         >
@@ -320,15 +568,6 @@ const ChatComposer = memo(function ChatComposer({
           ref={textareaRef}
           rows={1}
           value={input}
-          onPaste={(e) => {
-            const items = Array.from(e.clipboardData?.items || []);
-            const imageItems = items.filter((it) => it.type.startsWith("image/"));
-            if (imageItems.length > 0) {
-              e.preventDefault();
-              const files = imageItems.map((it) => it.getAsFile()).filter((f): f is File => Boolean(f));
-              if (files.length > 0) addImageFiles(files);
-            }
-          }}
           onChange={(e) => {
             setInput(e.target.value);
             syncHeight();
@@ -339,7 +578,11 @@ const ChatComposer = memo(function ChatComposer({
               submitCurrent();
             }
           }}
-          placeholder={STEP_PLACEHOLDER_MAP[currentStep] || "直接输入要求或问题..."}
+          placeholder={
+            dragOver
+              ? "松开鼠标即可附带截图发送..."
+              : STEP_PLACEHOLDER_MAP[currentStep] || "直接输入要求或粘贴页面截图..."
+          }
           className="relative z-10 flex-1 bg-transparent text-[13px] text-foreground placeholder:text-[#A1A09A] resize-none focus:outline-none leading-5 px-2 py-1 max-h-32"
         />
         <button
@@ -389,6 +632,9 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
   const [showDirectives, setShowDirectives] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const handlePreviewImage = useCallback((src: string) => setLightboxImage(src), []);
+  const handleCloseLightbox = useCallback(() => setLightboxImage(null), []);
 
   const asideRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -484,9 +730,13 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
   }, [dragging, onResizeWidth]);
 
   const sendMessage = useCallback(
-    async (rawText: string, images: string[] = []) => {
+    async (rawText: string, preparedImages: PreparedChatImage[] = []) => {
       const content = rawText.trim();
-      if ((!content && images.length === 0) || sending || isBusy) return;
+      if ((!content && preparedImages.length === 0) || sending || isBusy) return;
+
+      const fullImages = preparedImages.map((img) => img.fullUrl).filter(Boolean);
+      const displayImages = preparedImages.map((img) => img.thumbUrl).filter(Boolean);
+      const effectiveTextForApi = content || "（看图）请理解这张图片的内容并回应";
 
       const storeState = useProjectStore.getState();
       const activeStep = storeState.getCurrentProject().currentStep;
@@ -500,6 +750,7 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
         id: userMsgId,
         role: "user",
         content,
+        ...(displayImages.length > 0 ? { images: displayImages } : {}),
         createdAt: new Date().toISOString(),
         step: activeStep,
       });
@@ -519,15 +770,30 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
         const latestProj = latestState.getCurrentProject();
         // 项目锚定：LLM 往返耗时较长，响应落地时必须写回发出时的项目，防止中途切换项目造成串写
         const sentProjectId = latestProj.id;
+        // 仅本轮图片通过 body.images 传高清图；剥离历史消息里的 base64 缩略图，避免后续请求体膨胀
+        const projectForApi = {
+          ...latestProj,
+          messages: latestProj.messages.map((m) =>
+            m.images ? { ...m, images: undefined } : m
+          ),
+        };
+        const stageState = useStageViewportStore.getState();
+        const effectiveActiveStage =
+          stageState.followStageEnabled &&
+          stageState.activeStage &&
+          (activeStep === 4 || activeStep === 5)
+            ? stageState.activeStage
+            : null;
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            message: content,
-            project: latestProj,
+            message: effectiveTextForApi,
+            project: projectForApi,
             settings: latestState.settings,
             longTermMemories: latestState.longTermMemories,
-            images,
+            images: fullImages,
+            activeStage: effectiveActiveStage,
           }),
         });
 
@@ -861,6 +1127,7 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
               msg={msg}
               disabled={sending || isBusy}
               onActionTrigger={onActionTrigger}
+              onPreviewImage={handlePreviewImage}
             />
           ))}
         </div>
@@ -885,7 +1152,10 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
         isBusy={isBusy}
         onSend={sendMessage}
         onActionTrigger={onActionTrigger}
+        onPreviewImage={handlePreviewImage}
       />
+
+      <ChatImageLightbox src={lightboxImage} onClose={handleCloseLightbox} />
 
       {/* 4. 右缘拖拽句柄（加宽隐形热区，双点复位默认宽度，丝滑跟手） */}
       <div

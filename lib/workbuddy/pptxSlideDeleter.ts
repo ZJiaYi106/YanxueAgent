@@ -68,8 +68,13 @@ export async function deletePptxSlidesFromProject(params: {
   project: Project;
   slideNumbers: number[];
   hintText?: string;
+  preferredFileName?: string | null;
 }): Promise<DeletePptxSlidesResult> {
-  const target = await findTargetPptxFileForProject(params.project, params.hintText || "");
+  const target = await findTargetPptxFileForProject(
+    params.project,
+    params.hintText || "",
+    params.preferredFileName
+  );
   if (!target) throw new Error("未找到可编辑的 PPTX 成品文件");
 
   const originalBuf = await fs.readFile(target.fullPath);
@@ -174,8 +179,13 @@ export async function deletePptxSlidesFromProject(params: {
 export async function restoreLatestDeletedSlides(params: {
   project: Project;
   hintText?: string;
+  preferredFileName?: string | null;
 }): Promise<RestoreDeletedSlidesResult> {
-  const target = await findTargetPptxFileForProject(params.project, params.hintText || "");
+  const target = await findTargetPptxFileForProject(
+    params.project,
+    params.hintText || "",
+    params.preferredFileName
+  );
   if (!target) throw new Error("未找到可恢复的 PPTX 成品文件");
 
   const { syncDir } = getWorkBuddyPaths();

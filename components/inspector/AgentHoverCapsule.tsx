@@ -127,26 +127,26 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({
 
   return (
     <div className="relative select-none z-40">
-      {/* ==================== 1. 液态玻璃灵动状态胶囊（支持忙态 5 柱声波律动） ==================== */}
+      {/* ==================== 1. 液态玻璃灵动状态胶囊（固定指示槽宽度，忙态切换 0px 抖动不挤压左栏） ==================== */}
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        className={`lg-surface flex items-center gap-2 h-8 px-3 rounded-full border text-xs tabular-nums cursor-default transition-all duration-200 ${
+        className={`lg-surface flex items-center gap-1.5 h-8 px-2.5 rounded-full border text-xs tabular-nums cursor-default transition-all duration-200 ${
           hovered
             ? "border-[rgba(var(--lg-accent-rgb),0.45)] scale-[1.015]"
             : "border-white/80"
         }`}
       >
-        {/* 状态点 / 灵动岛声波条 */}
-        {isLiveActive ? (
-          <LiquidWaveBars active color="var(--lg-accent-hex)" />
-        ) : (
-          <span className="relative flex h-2 w-2">
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#10B981]" />
-          </span>
-        )}
+        {/* 固定 14px 状态槽：空闲绿点与忙态 5 柱声波严格同宽，工作时不撑宽顶栏 */}
+        <span className="w-3.5 h-3.5 inline-flex items-center justify-center shrink-0">
+          {isLiveActive ? (
+            <LiquidWaveBars active color="var(--lg-accent-hex)" />
+          ) : (
+            <span className="inline-flex rounded-full h-2 w-2 bg-[#10B981]" />
+          )}
+        </span>
 
-        <span className="hidden 2xl:inline text-[#151514] font-semibold text-[11px] whitespace-nowrap">
+        <span className="hidden 2xl:inline-block w-[56px] text-center text-[#151514] font-semibold text-[11px] whitespace-nowrap">
           {isLiveActive ? "推理协作中" : "6模块就绪"}
         </span>
 

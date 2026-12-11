@@ -263,15 +263,40 @@ export async function reconcileJobsWithArtifacts(
     let changed = false;
     const now = new Date().toISOString();
 
+    const globalCliState = globalThis as unknown as {
+      __wbActiveCliProcs?: Map<string, unknown>;
+      __wbActivePipelineJobIds?: Set<string>;
+    };
+
     const reconciled = jobs.map((job) => {
       const isActive: boolean =
         job.status === "pending" || job.status === "dispatched" || job.status === "running";
       if (!isActive) return job;
 
+      // local_cli / enterprise_wma 由后台管线独占管理生命周期（包含多轮修改、项目归属盖章与渐变平滑后处理）；
+      // 只要后台进程仍在运行或近期 90 秒内有活跃更新，严禁在此提前把任务标成 completed，
+      // 防止 CLI 还在写第 2 轮脚本且尚未盖章 projectId 时前端误切回空白初始页！
+      if (job.mode === "enterprise_wma") return job;
+      if (job.mode === "cli") {
+        const isTrackedActive =
+          Boolean(globalCliState.__wbActiveCliProcs?.has(job.id)) ||
+          Boolean(globalCliState.__wbActivePipelineJobIds?.has(job.id));
+        const lastActiveMs = new Date(job.updatedAt || job.createdAt).getTime();
+        if (isTrackedActive || Date.now() - lastActiveMs < 90_000) {
+          return job;
+        }
+      }
+
       const jobCreatedMs = new Date(job.createdAt).getTime() - 2000;
       const matched = artifacts.filter((art) => {
         const artMs = new Date(art.updatedAt).getTime();
-        return artMs >= jobCreatedMs && artifactMatchesDispatchTarget(art.target, job.target);
+        if (artMs < jobCreatedMs || !artifactMatchesDispatchTarget(art.target, job.target)) {
+          return false;
+        }
+        if (art.projectId && job.projectId && art.projectId !== job.projectId) {
+          return false;
+        }
+        return true;
       });
 
       if (matched.length === 0) return job;

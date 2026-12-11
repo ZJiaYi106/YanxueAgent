@@ -1841,16 +1841,32 @@ export const useProjectStore = create<ProjectStoreState>()(
       },
       storage: createJSONStorage(() => safeLocalStorage),
       partialize: (state) => ({
-        // 裁剪非关键运行日志上限，防止 localStorage 随会话无限膨胀拖慢首屏水合与序列化
-        projects: state.projects.map((p) => ({
-          ...p,
-          toolLogs: p.toolLogs.length > 40 ? p.toolLogs.slice(-40) : p.toolLogs,
-          reasoningTraces:
-            p.reasoningTraces.length > 15 ? p.reasoningTraces.slice(-15) : p.reasoningTraces,
-          reflectionLogs:
-            p.reflectionLogs.length > 10 ? p.reflectionLogs.slice(0, 10) : p.reflectionLogs,
-          messages: p.messages.length > 120 ? p.messages.slice(-120) : p.messages,
-        })),
+        // 裁剪非关键运行日志上限并限制持久化附图数量（每项目仅保留最新 12 条含图消息的缩略图），
+        // 防止 localStorage 随会话膨胀拖慢首屏水合或触及配额上限
+        projects: state.projects.map((p) => {
+          const slicedMsgs = p.messages.length > 120 ? p.messages.slice(-120) : p.messages;
+          let keptImageMsgs = 0;
+          const boundedMsgs = [...slicedMsgs]
+            .reverse()
+            .map((m) => {
+              if (!m.images || m.images.length === 0) return m;
+              if (keptImageMsgs < 12) {
+                keptImageMsgs += 1;
+                return m;
+              }
+              return { ...m, images: undefined };
+            })
+            .reverse();
+          return {
+            ...p,
+            toolLogs: p.toolLogs.length > 40 ? p.toolLogs.slice(-40) : p.toolLogs,
+            reasoningTraces:
+              p.reasoningTraces.length > 15 ? p.reasoningTraces.slice(-15) : p.reasoningTraces,
+            reflectionLogs:
+              p.reflectionLogs.length > 10 ? p.reflectionLogs.slice(0, 10) : p.reflectionLogs,
+            messages: boundedMsgs,
+          };
+        }),
         currentProjectId: state.currentProjectId,
         settings: state.settings,
         longTermMemories: state.longTermMemories,

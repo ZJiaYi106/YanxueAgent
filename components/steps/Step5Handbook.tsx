@@ -113,15 +113,33 @@ export function Step5Handbook({
   const [showConfigDrawer, setShowConfigDrawer] = useState(false);
 
   const hasArtifacts = workBuddyArtifacts.length > 0;
+  const detailStillWorking = Boolean(
+    workBuddyJob?.detail &&
+      /正在全页编排|正在用 .* 生成|正在拉取|正在并行|正在执行|正在编写|正在统计|已秒级启动|已拉起|原生渐变平滑/.test(
+        workBuddyJob.detail
+      )
+  );
+  const awaitingArtifactSync = Boolean(
+    workBuddyJob &&
+      workBuddyJob.status === "completed" &&
+      !hasArtifacts &&
+      (workBuddyJob.outputFileNames?.length || 0) > 0 &&
+      Date.now() - new Date(workBuddyJob.completedAt || workBuddyJob.updatedAt).getTime() < 20_000
+  );
+  const generationInProgress = Boolean(
+    dispatchingWorkBuddy ||
+      (workBuddyJob && ["pending", "dispatched", "running"].includes(workBuddyJob.status)) ||
+      (workBuddyJob &&
+        workBuddyJob.status !== "failed" &&
+        !hasArtifacts &&
+        (detailStillWorking || awaitingArtifactSync))
+  );
   const showJobBanner = Boolean(
     workBuddyJob &&
       dismissedJobId !== workBuddyJob.id &&
       (workBuddyJob.status !== "completed" || !hasArtifacts)
   );
-  const generationInProgress = Boolean(
-    dispatchingWorkBuddy ||
-      (workBuddyJob && ["pending", "dispatched", "running"].includes(workBuddyJob.status))
-  );
+  const isBusyGenerating = generationInProgress || Boolean(loadingVersion);
   const layoutSummary = pageLayoutLabel(selectedLayout);
   const formatSummary = selectedFormats.map((f) => f.toUpperCase()).join(" / ");
 
@@ -191,11 +209,15 @@ export function Step5Handbook({
 
             {onDispatchWorkBuddy && (
               <button
-                disabled={dispatchingWorkBuddy}
+                disabled={isBusyGenerating}
                 onClick={() => onDispatchWorkBuddy("handbook_student")}
-                className="liquid-btn-sky inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold disabled:opacity-50"
+                className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                  isBusyGenerating
+                    ? "bg-[#E5E3DD] text-[#9A9790] border border-[#D8D5CE] cursor-not-allowed"
+                    : "liquid-btn-sky"
+                }`}
               >
-                {dispatchingWorkBuddy ? (
+                {isBusyGenerating ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <Zap className="w-3.5 h-3.5" />
@@ -512,11 +534,18 @@ export function Step5Handbook({
         </div>
       ) : null}
 
-      {/* 底部进入 Step6 */}
+      {/* 底部进入 Step6（生成进行中时灰显禁用，防止半成品误跳转） */}
       <div className="flex justify-end pt-1">
         <button
+          type="button"
           onClick={onConfirmToStep6}
-          className="liquid-btn-sky inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold"
+          disabled={isBusyGenerating}
+          title={isBusyGenerating ? "正在生成《研学手册》，完成后即可进入质检交付" : undefined}
+          className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-semibold transition-colors ${
+            isBusyGenerating
+              ? "bg-[#E5E3DD] text-[#9A9790] border border-[#D8D5CE] shadow-none cursor-not-allowed"
+              : "liquid-btn-sky"
+          }`}
         >
           进入 ⑥ Reflection 质检审核与交付导出
           <ArrowRight className="w-4 h-4" />

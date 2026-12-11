@@ -234,6 +234,7 @@ export function WorkBuddyArtifactViewer({
             key={active.fileName}
             fileUrl={`${active.fileUrl}&v=${encodeURIComponent(active.updatedAt)}`}
             fileName={active.fileName}
+            artifactKind={active.target === "proposal" ? "proposal" : "handbook"}
             fallbackSlides={slides}
             focusSlide={activeFocusSlide}
             onFocusApplied={onFocusConsumed}

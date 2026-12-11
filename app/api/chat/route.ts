@@ -9,6 +9,7 @@ import {
   isTeacherFreeTicket,
   normalizeTeacherFreePolicy,
 } from "@/types/project";
+import { ActiveStageContext } from "@/types/workbuddy";
 import { analyzeUserIntake } from "@/lib/agent/intake";
 import { applyPlanModificationWithLLM, answerPendingQuestionsWithLLM, applyPendingQuestionAnswers } from "@/lib/agent/planner";
 import { getAllRealSuppliers } from "@/lib/agent/mcp/connectors/supplierConnector";
@@ -30,6 +31,7 @@ import {
   restoreSlideFromBackup,
   surgicalEditMultiplePptxSlides,
 } from "@/lib/workbuddy/pptxXmlSurgicalEditor";
+import { invalidateWorkBuddySnapshotCache } from "@/lib/workbuddy/bridge";
 
 export const runtime = "nodejs";
 
@@ -109,9 +111,31 @@ export async function POST(req: NextRequest) {
       settings: AppSettings;
       longTermMemories?: MemoryItem[];
       images?: string[];
+      activeStage?: ActiveStageContext | null;
     };
 
     const userMessage = (body.message || "").trim();
+    // 展播厅实时聚焦页上下文（单页放映当前页 / 平铺滚动可见面积占比最大页）
+    const rawStage = body.activeStage;
+    const activeStage: ActiveStageContext | null =
+      rawStage &&
+      typeof rawStage === "object" &&
+      typeof rawStage.fileName === "string" &&
+      rawStage.fileName.trim() &&
+      typeof rawStage.slideNumber === "number" &&
+      Number.isFinite(rawStage.slideNumber) &&
+      rawStage.slideNumber >= 1
+        ? {
+            fileName: rawStage.fileName.trim(),
+            kind: rawStage.kind === "handbook" ? "handbook" : "proposal",
+            slideNumber: Math.round(rawStage.slideNumber),
+            totalSlides: Math.max(1, Math.round(Number(rawStage.totalSlides) || 1)),
+            viewMode: rawStage.viewMode === "list" ? "list" : "slide",
+            visibleRatio: Math.max(0, Math.min(1, Number(rawStage.visibleRatio) || 1)),
+            slideTitle: typeof rawStage.slideTitle === "string" ? rawStage.slideTitle.slice(0, 80) : undefined,
+          }
+        : null;
+    const preferredFileName = activeStage?.fileName || null;
     // 多模态图片输入：data URL 数组，最多 4 张、单张≤2.5MB（base64 后）
     const images: string[] = Array.isArray(body.images)
       ? (body.images as unknown[])
@@ -178,12 +202,13 @@ export async function POST(req: NextRequest) {
       project,
       llmConfig: llmCfg,
       images,
+      activeStage,
     });
     const effectiveInstruction = (routed.normalizedInstruction || userMessage).trim();
 
     if (routed.action === "pptx_undo") {
       try {
-        const targetIdx = routed.slideIndices?.[0] ?? -1;
+        const targetIdx = routed.slideIndices?.[0] ?? activeStage?.slideNumber ?? -1;
         const wantsUndoDeletion = /(删除|删掉|删了|删页|整页)/.test(effectiveInstruction);
         let restoredDeletion: Awaited<ReturnType<typeof restoreLatestDeletedSlides>> | null = null;
         if (wantsUndoDeletion) {
@@ -191,6 +216,7 @@ export async function POST(req: NextRequest) {
             restoredDeletion = await restoreLatestDeletedSlides({
               project,
               hintText: effectiveInstruction,
+              preferredFileName,
             });
           } catch {
             restoredDeletion = null;
@@ -198,6 +224,7 @@ export async function POST(req: NextRequest) {
         }
 
         if (restoredDeletion) {
+          invalidateWorkBuddySnapshotCache();
           action = "refresh_workbuddy_artifacts";
           targetSlideIndex = restoredDeletion.restoredSlideIndices[0] ?? 1;
           targetFileName = restoredDeletion.fileName;
@@ -209,7 +236,9 @@ export async function POST(req: NextRequest) {
             project,
             slideNumber: targetIdx,
             hintText: effectiveInstruction,
+            preferredFileName,
           });
+          invalidateWorkBuddySnapshotCache();
           action = "refresh_workbuddy_artifacts";
           targetSlideIndex = restored.slideIndex;
           targetFileName = restored.fileName;
@@ -226,7 +255,9 @@ export async function POST(req: NextRequest) {
           project,
           slideNumbers: routed.slideIndices,
           hintText: effectiveInstruction,
+          preferredFileName,
         });
+        invalidateWorkBuddySnapshotCache();
         action = "refresh_workbuddy_artifacts";
         targetFileName = deleted.fileName;
         targetPptxKind = inferPptxKindFromFileName(deleted.fileName);
@@ -246,7 +277,10 @@ export async function POST(req: NextRequest) {
           instruction: effectiveInstruction,
           recentMessages,
           llmConfig: llmCfg,
+          images,
+          preferredFileName,
         });
+        invalidateWorkBuddySnapshotCache();
         action = "refresh_workbuddy_artifacts";
         targetSlideIndex = patchedList[0]?.slideIndex ?? 1;
         targetFileName = patchedList[0]?.fileName || null;
@@ -260,6 +294,7 @@ export async function POST(req: NextRequest) {
             if (r.deletedCount > 0) ops.push(`删除 ${r.deletedCount} 个元素`);
             if (r.movedCount > 0) ops.push(`调整布局 ${r.movedCount} 处`);
             if (r.textUpdatedCount > 0) ops.push(`更新文字 ${r.textUpdatedCount} 处`);
+            if (r.textStyleUpdatedCount > 0) ops.push(`更新字体样式 ${r.textStyleUpdatedCount} 处`);
             if (r.fillUpdatedCount > 0) ops.push(`更新填充/渐变 ${r.fillUpdatedCount} 处`);
             if (r.gradientAddedCount > 0) ops.push(`新增平滑渐变层 ${r.gradientAddedCount} 层`);
             if (r.duplicatedCount > 0) ops.push(`真实复制新增元素 ${r.duplicatedCount} 个`);
@@ -276,6 +311,7 @@ export async function POST(req: NextRequest) {
       try {
         const styled = await applyPptxSlideStyleEdit({
           project,
+          preferredFileName,
           intent: {
             slideNumbers: routed.slideIndices,
             colorSpec: {
@@ -295,6 +331,7 @@ export async function POST(req: NextRequest) {
             model: settings?.imageGenModel,
           },
         });
+        invalidateWorkBuddySnapshotCache();
         action = "refresh_workbuddy_artifacts";
         targetSlideIndex = styled.slideIndices[0] ?? 1;
         targetFileName = styled.fileName;
@@ -323,7 +360,10 @@ export async function POST(req: NextRequest) {
           llmConfig: llmCfg,
           orgName: settings?.orgName,
           photoMode: routed.photoMode || "auto",
+          imageEditMode: routed.imageEditMode,
           freshGenerate: routed.freshGenerate,
+          preferredFileName,
+          images,
           imageConfig: {
             enabled: settings?.imageGenEnabled,
             baseUrl: settings?.imageGenBaseUrl,
@@ -331,6 +371,7 @@ export async function POST(req: NextRequest) {
             model: settings?.imageGenModel,
           },
         });
+        invalidateWorkBuddySnapshotCache();
         action = "refresh_workbuddy_artifacts";
         targetSlideIndex = regens[0]?.slideIndex;
         targetFileName = regens[0]?.fileName || null;
@@ -341,7 +382,10 @@ export async function POST(req: NextRequest) {
         const pageList = regens
           .map((r) => `第 ${r.slideIndex} 页${r.restoredPosterLayout ? "（已恢复全出血海报版式）" : ""}`)
           .join("、");
-        replyText = `✅ 已真实调用 \`${modelName}\` 完成 **${pageList}**（共 ${total} 页）主视觉实拍图生成与配色同步，并已写入 \`${fileName}\`！\n\n其余页面原封不动，右侧演播舞台正在自动刷新并切至第 ${targetSlideIndex} 页。`;
+        const allInPlaceEdit = regens.length > 0 && regens.every((r) => r.usedEditEndpoint);
+        replyText = allInPlaceEdit
+          ? `✅ 已真实调用 \`${modelName}\` 原图局部编辑接口（\`/images/edits\`）完成 **${pageList}**（共 ${total} 页）局部保真修改（原画风、构图与其余元素完整保留，仅修改您指定的细节），并已写入 \`${fileName}\`！\n\n其余页面原封不动，右侧演播舞台正在自动刷新并切至第 ${targetSlideIndex} 页（已自动保留原图快照，随时可说「撤销第 ${targetSlideIndex} 页」还原）。`
+          : `✅ 已真实调用 \`${modelName}\` 完成 **${pageList}**（共 ${total} 页）主视觉配图重绘，并已写入 \`${fileName}\`！\n\n其余页面原封不动，右侧演播舞台正在自动刷新并切至第 ${targetSlideIndex} 页。`;
       } catch (err: unknown) {
         const errMsg = err instanceof Error ? err.message : "重新生成配图失败";
         replyText = `⚠️ 真实重画 PPT 配图未成功：${errMsg}`;
@@ -357,6 +401,7 @@ export async function POST(req: NextRequest) {
           orgName: settings?.orgName,
           photoMode: routed.photoMode || "auto",
           removeBottomRibbon: routed.removeBottomRibbon,
+          preferredFileName,
           imageConfig: {
             enabled: settings?.imageGenEnabled,
             baseUrl: settings?.imageGenBaseUrl,
@@ -364,6 +409,7 @@ export async function POST(req: NextRequest) {
             model: settings?.imageGenModel,
           },
         });
+        invalidateWorkBuddySnapshotCache();
         action = "refresh_workbuddy_artifacts";
         targetSlideIndex = editedList[0]?.slideIndex;
         targetFileName = editedList[0]?.fileName || null;

@@ -573,9 +573,26 @@ export function Step3Resources({
               type="button"
               onClick={() => setSupplierPanelOpen((o) => !o)}
               aria-expanded={supplierPanelOpen}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-neutral-200 bg-[#F7F7F5] text-neutral-800 hover:bg-neutral-200/70 transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-neutral-200 bg-[#F7F7F5] text-neutral-800 hover:bg-neutral-200/70 transition-colors shrink-0"
             >
-              <span>{supplierPanelOpen ? "收起" : "展开供应商列表"}</span>
+              <span className="inline-grid">
+                <span
+                  aria-hidden={supplierPanelOpen}
+                  className={`col-start-1 row-start-1 whitespace-nowrap transition-opacity duration-200 ${
+                    supplierPanelOpen ? "opacity-0 pointer-events-none" : "opacity-100"
+                  }`}
+                >
+                  展开供应商列表
+                </span>
+                <span
+                  aria-hidden={!supplierPanelOpen}
+                  className={`col-start-1 row-start-1 whitespace-nowrap transition-opacity duration-200 ${
+                    supplierPanelOpen ? "opacity-100" : "opacity-0 pointer-events-none"
+                  }`}
+                >
+                  收起供应商列表
+                </span>
+              </span>
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   supplierPanelOpen ? "rotate-180" : "rotate-0"

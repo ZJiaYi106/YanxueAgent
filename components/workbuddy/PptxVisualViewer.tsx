@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -9,8 +9,10 @@ import {
   LayoutGrid,
   MonitorPlay,
   Download,
+  Crosshair,
 } from "lucide-react";
 import { WorkBuddySlideFocusRequest, WorkBuddySlidePreview } from "@/types/workbuddy";
+import { useStageViewportStore } from "@/lib/store/stageViewportStore";
 import {
   ParsedSlideElement,
   ParsedTextBox,
@@ -22,6 +24,7 @@ import {
 interface PptxVisualViewerProps {
   fileUrl: string;
   fileName: string;
+  artifactKind?: "handbook" | "proposal";
   fallbackSlides?: WorkBuddySlidePreview[];
   /** 一次性页码焦点事件：仅在一次真实编辑后跳转，后续刷新保留用户手动翻阅位置 */
   focusSlide?: WorkBuddySlideFocusRequest | null;
@@ -55,6 +58,36 @@ function setCachedDeck(url: string, deck: ParsedVisualDeck) {
     if (oldestKey) parsedDeckLru.delete(oldestKey);
     else break;
   }
+}
+
+/**
+ * 跨平台 PPTX 字体栈解析：
+ * 将 OOXML 常见的 Windows/通用字族名（如 STXingkai / STKaiti / STSong / LiSu）映射到 macOS + Windows 原生书法/衬线字体栈，
+ * 避免浏览器找不到 Windows 字体名就直接掉回默认黑体（PingFang SC）。
+ */
+function resolvePptxFontStack(fontFamily?: string): string {
+  const raw = (fontFamily || "").trim();
+  if (!raw) return `"PingFang SC", "Microsoft YaHei", sans-serif`;
+  const lower = raw.toLowerCase();
+  if (/xingkai|行楷|行书|草书/.test(lower)) {
+    return `"Xingkai SC", "STXingkai", "华文行楷", "Snell Roundhand", "Brush Script MT", "Kaiti SC", "STKaiti", "KaiTi", cursive, serif`;
+  }
+  if (/kaiti|楷体|楷书|\bkai\b/.test(lower)) {
+    return `"Kaiti SC", "STKaiti", "KaiTi", "楷体", "BiauKai", Georgia, serif`;
+  }
+  if (/fangsong|仿宋/.test(lower)) {
+    return `"STFangsong", "FangSong", "仿宋", "Songti SC", "STSong", Georgia, serif`;
+  }
+  if (/song|宋体|simsun|ming/.test(lower)) {
+    return `"Songti SC", "STSong", "SimSun", "宋体", Georgia, serif`;
+  }
+  if (/yuanti|youyuan|圆体|幼圆/.test(lower)) {
+    return `"Yuanti SC", "STYuanti", "YouYuan", "幼圆", "Arial Rounded MT Bold", sans-serif`;
+  }
+  if (/lisu|baoli|隶书|报隶/.test(lower)) {
+    return `"Baoli SC", "LiSu", "隶书", "Songti SC", serif`;
+  }
+  return `"${raw}", "PingFang SC", "Microsoft YaHei", sans-serif`;
 }
 
 function SlideTextBoxView({ box }: { box: ParsedTextBox }) {
@@ -110,9 +143,7 @@ function SlideTextBoxView({ box }: { box: ParsedTextBox }) {
                   fontStyle: r.italic ? "italic" : "normal",
                   textDecoration: r.underline ? "underline" : "none",
                   color: r.color || "#1E293B",
-                  fontFamily: r.fontFamily
-                    ? `"${r.fontFamily}", "PingFang SC", "Microsoft YaHei", sans-serif`
-                    : `"PingFang SC", "Microsoft YaHei", sans-serif`,
+                  fontFamily: resolvePptxFontStack(r.fontFamily),
                   letterSpacing: r.letterSpacingPt ? `${r.letterSpacingPt * RENDER_MULT}px` : undefined,
                 }}
               >
@@ -314,20 +345,32 @@ const MemoRenderedSlideFrame = React.memo(RenderedSlideFrame);
 export function PptxVisualViewer({
   fileUrl,
   fileName,
+  artifactKind,
   fallbackSlides = [],
   focusSlide = null,
   onFocusApplied,
 }: PptxVisualViewerProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
   const pillBarRef = useRef<HTMLDivElement | null>(null);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const listItemRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const pinnedListIdxRef = useRef<number | null>(null);
   const [viewMode, setViewMode] = useState<"slide" | "list">("slide");
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deck, setDeck] = useState<ParsedVisualDeck | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
+  const [dominantListInfo, setDominantListInfo] = useState<{ idx: number; share: number }>({
+    idx: 0,
+    share: 1,
+  });
   const [displayWidth, setDisplayWidth] = useState(860);
   const appliedFocusNonceRef = useRef<string | null>(null);
   const onFocusAppliedRef = useRef(onFocusApplied);
+  const resolvedKind: "handbook" | "proposal" =
+    artifactKind || (/(手册|handbook)/i.test(fileName) ? "handbook" : "proposal");
+  const setActiveStage = useStageViewportStore((s) => s.setActiveStage);
+  const clearActiveStageForFile = useStageViewportStore((s) => s.clearActiveStageForFile);
 
   useEffect(() => {
     onFocusAppliedRef.current = onFocusApplied;
@@ -408,12 +451,151 @@ export function PptxVisualViewer({
     const targetIdx = focusSlide.slideNumber - 1;
     appliedFocusNonceRef.current = focusSlide.nonce;
     setCurrentIdx(targetIdx);
+    pinnedListIdxRef.current = targetIdx;
+    if (viewMode === "list") {
+      requestAnimationFrame(() => {
+        listItemRefs.current[targetIdx]?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
     onFocusAppliedRef.current?.(focusSlide.nonce);
-  }, [deck, focusSlide]);
+  }, [deck, focusSlide, viewMode]);
 
   const slideCount = deck?.slides.length || fallbackSlides.length || 0;
   const safeIdx = Math.min(currentIdx, Math.max(0, slideCount - 1));
   const currentSlide = deck?.slides[safeIdx];
+
+  // 全部页纵向平铺模式下：实时计算每一页在「滚动容器 ∩ 浏览器视口」中的真实可见像素面积，
+  // 面积占比最大的页面自动成为当前主视聚焦页（面积接近时优先用户刚点击页或更接近视觉中心页）
+  const recomputeDominantListSlide = useCallback(() => {
+    if (viewMode !== "list" || !deck || deck.slides.length === 0) return;
+    const container = listContainerRef.current;
+    if (!container) return;
+
+    const cRect = container.getBoundingClientRect();
+    const clipTop = Math.max(cRect.top, 0);
+    const clipBottom = Math.min(cRect.bottom, window.innerHeight);
+    const clipLeft = Math.max(cRect.left, 0);
+    const clipRight = Math.min(cRect.right, window.innerWidth);
+    if (clipBottom <= clipTop || clipRight <= clipLeft) return;
+
+    const focusY = clipTop + (clipBottom - clipTop) * 0.44;
+    let totalVisibleArea = 0;
+    const metrics: Array<{
+      idx: number;
+      visibleArea: number;
+      ownRatio: number;
+      distToCenter: number;
+    }> = [];
+
+    for (let i = 0; i < deck.slides.length; i++) {
+      const node = listItemRefs.current[i];
+      if (!node) continue;
+      const r = node.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const interW = Math.max(0, Math.min(r.right, clipRight) - Math.max(r.left, clipLeft));
+      const interH = Math.max(0, Math.min(r.bottom, clipBottom) - Math.max(r.top, clipTop));
+      const visibleArea = interW * interH;
+      if (visibleArea <= 0) continue;
+      totalVisibleArea += visibleArea;
+      const ownRatio = visibleArea / Math.max(1, r.width * r.height);
+      const centerY = r.top + r.height / 2;
+      metrics.push({
+        idx: i,
+        visibleArea,
+        ownRatio,
+        distToCenter: Math.abs(centerY - focusY),
+      });
+    }
+
+    if (metrics.length === 0) return;
+    metrics.sort((a, b) => b.visibleArea - a.visibleArea);
+    const topArea = metrics[0].visibleArea;
+    // 面积差在 5% 以内视为近似平局（例如同时完整露出两页时），优先刚点击页或视觉中上部页
+    const nearTies = metrics.filter((m) => m.visibleArea >= topArea * 0.95);
+    const pinnedIdx = pinnedListIdxRef.current;
+    const pinnedCandidate =
+      pinnedIdx !== null
+        ? nearTies.find((m) => m.idx === pinnedIdx && m.ownRatio >= 0.55)
+        : undefined;
+    const winner =
+      pinnedCandidate ||
+      nearTies.sort((a, b) => a.distToCenter - b.distToCenter)[0] ||
+      metrics[0];
+
+    const share = totalVisibleArea > 0 ? Math.min(1, winner.visibleArea / totalVisibleArea) : 1;
+    setDominantListInfo((prev) =>
+      prev.idx === winner.idx && Math.abs(prev.share - share) < 0.04
+        ? prev
+        : { idx: winner.idx, share }
+    );
+  }, [viewMode, deck]);
+
+  // 监听平铺容器滚动、外层主画布滚动与容器尺寸变化（单 rAF 合并，保持 120Hz 零卡顿）
+  useEffect(() => {
+    if (viewMode !== "list" || !deck || deck.slides.length === 0) return;
+    const container = listContainerRef.current;
+    if (!container) return;
+
+    let rafId = 0;
+    const scheduleMeasure = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        recomputeDominantListSlide();
+      });
+    };
+
+    scheduleMeasure();
+    container.addEventListener("scroll", scheduleMeasure, { passive: true });
+    window.addEventListener("scroll", scheduleMeasure, { passive: true, capture: true });
+    window.addEventListener("resize", scheduleMeasure, { passive: true });
+    const ro = new ResizeObserver(scheduleMeasure);
+    ro.observe(container);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      container.removeEventListener("scroll", scheduleMeasure);
+      window.removeEventListener("scroll", scheduleMeasure, true);
+      window.removeEventListener("resize", scheduleMeasure);
+      ro.disconnect();
+    };
+  }, [viewMode, deck, displayWidth, recomputeDominantListSlide]);
+
+  // 实时同步当前展播厅聚焦页到全局视口状态源，供左侧 AI 对话在未指明页码时自动偏向
+  useEffect(() => {
+    if (!deck || deck.slides.length === 0) return;
+    if (viewMode === "slide") {
+      const sl = deck.slides[safeIdx];
+      setActiveStage({
+        fileName,
+        kind: resolvedKind,
+        slideNumber: safeIdx + 1,
+        totalSlides: deck.slides.length,
+        viewMode: "slide",
+        visibleRatio: 1,
+        slideTitle: sl?.titleHint || "",
+      });
+    } else {
+      const domIdx = Math.min(dominantListInfo.idx, deck.slides.length - 1);
+      const sl = deck.slides[domIdx];
+      setActiveStage({
+        fileName,
+        kind: resolvedKind,
+        slideNumber: domIdx + 1,
+        totalSlides: deck.slides.length,
+        viewMode: "list",
+        visibleRatio: dominantListInfo.share,
+        slideTitle: sl?.titleHint || "",
+      });
+    }
+  }, [deck, viewMode, safeIdx, dominantListInfo, fileName, resolvedKind, setActiveStage]);
+
+  // 切换离开当前文档或组件卸载时清理聚焦态
+  useEffect(() => {
+    return () => {
+      clearActiveStageForFile(fileName);
+    };
+  }, [fileName, clearActiveStageForFile]);
 
   // 左右方向键翻页
   useEffect(() => {
@@ -446,7 +628,12 @@ export function PptxVisualViewer({
         <div className="inline-flex items-center p-0.5 rounded-full bg-[#F7F7F5] border border-[#E8E6E1] text-[11px]">
           <button
             type="button"
-            onClick={() => setViewMode("slide")}
+            onClick={() => {
+              if (viewMode === "list" && slideCount > 0) {
+                setCurrentIdx(Math.min(dominantListInfo.idx, slideCount - 1));
+              }
+              setViewMode("slide");
+            }}
             className={`inline-flex items-center gap-1 px-3 py-1 rounded-full font-semibold transition-all ${
               viewMode === "slide"
                 ? "bg-white text-[#B45309] shadow-xs border border-[#F5D7A4]"
@@ -458,7 +645,15 @@ export function PptxVisualViewer({
           </button>
           <button
             type="button"
-            onClick={() => setViewMode("list")}
+            onClick={() => {
+              pinnedListIdxRef.current = safeIdx;
+              setDominantListInfo({ idx: safeIdx, share: 1 });
+              setViewMode("list");
+              requestAnimationFrame(() => {
+                listItemRefs.current[safeIdx]?.scrollIntoView({ behavior: "instant", block: "center" });
+                recomputeDominantListSlide();
+              });
+            }}
             className={`inline-flex items-center gap-1 px-3 py-1 rounded-full font-semibold transition-all ${
               viewMode === "list"
                 ? "bg-white text-[#B45309] shadow-xs border border-[#F5D7A4]"
@@ -495,6 +690,15 @@ export function PptxVisualViewer({
             </button>
           </div>
         )}
+        {viewMode === "list" && slideCount > 0 && (
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFF9EE] border border-[#F5D7A4] text-[11px] font-semibold text-[#92400E]">
+            <Crosshair className="w-3 h-3 text-[#C97A16] shrink-0" />
+            <span>
+              当前主视：第 {Math.min(dominantListInfo.idx + 1, slideCount)} 页
+              {slideCount > 1 ? `（视野占比 ${Math.round(dominantListInfo.share * 100)}%）` : ""}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* 1:1 真实视觉画板 */}
@@ -528,24 +732,56 @@ export function PptxVisualViewer({
           />
         </div>
       ) : (
-        <div className="max-h-[640px] overflow-y-auto scroll-panel space-y-4 flex flex-col items-center py-2 px-1">
-          {deck.slides.map((sl) => (
-            <div
-              key={sl.index}
-              className="space-y-1"
-              style={{ contentVisibility: "auto", containIntrinsicSize: "auto 560px" }}
-            >
-              <div className="text-[11px] font-mono text-[#78716C] px-1">
-                Slide {sl.index} / {deck.slides.length} · {sl.titleHint}
+        <div
+          ref={listContainerRef}
+          className="max-h-[640px] overflow-y-auto scroll-panel space-y-4 flex flex-col items-center py-2 px-1"
+        >
+          {deck.slides.map((sl, idx) => {
+            const isDominant = idx === dominantListInfo.idx;
+            return (
+              <div
+                key={sl.index}
+                ref={(el) => {
+                  listItemRefs.current[idx] = el;
+                }}
+                onClick={() => {
+                  pinnedListIdxRef.current = idx;
+                  setDominantListInfo((prev) =>
+                    prev.idx === idx ? prev : { idx, share: Math.max(prev.share, 0.5) }
+                  );
+                  requestAnimationFrame(recomputeDominantListSlide);
+                }}
+                className={`space-y-1.5 p-1.5 rounded-[20px] transition-all cursor-pointer ${
+                  isDominant
+                    ? "bg-[#FFF9EE]/90 ring-2 ring-[#E8963F]/65 shadow-[0_8px_24px_-12px_rgba(184,90,43,0.35)]"
+                    : "hover:bg-white/60"
+                }`}
+                style={{ contentVisibility: "auto", containIntrinsicSize: "auto 560px" }}
+              >
+                <div className="flex items-center justify-between gap-2 px-1.5">
+                  <span
+                    className={`text-[11px] font-mono ${
+                      isDominant ? "text-[#92400E] font-bold" : "text-[#78716C]"
+                    }`}
+                  >
+                    Slide {sl.index} / {deck.slides.length} · {sl.titleHint}
+                  </span>
+                  {isDominant && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#B85A2B] text-white text-[10px] font-semibold shrink-0 shadow-xs">
+                      <Crosshair className="w-2.5 h-2.5" />
+                      修改偏向页 · {Math.round(dominantListInfo.share * 100)}%
+                    </span>
+                  )}
+                </div>
+                <MemoRenderedSlideFrame
+                  slide={sl}
+                  deckWidthPt={deck.widthPt}
+                  deckHeightPt={deck.heightPt}
+                  displayWidthPx={Math.max(300, displayWidth - 28)}
+                />
               </div>
-              <MemoRenderedSlideFrame
-                slide={sl}
-                deckWidthPt={deck.widthPt}
-                deckHeightPt={deck.heightPt}
-                displayWidthPx={Math.max(300, displayWidth - 24)}
-              />
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

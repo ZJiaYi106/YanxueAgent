@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import JSZip from "jszip";
 import { z } from "zod";
 import { ChatMessage, Project } from "@/types/project";
+import { ActiveStageContext } from "@/types/workbuddy";
 import { callLLMJson, LLMRuntimeConfig, resolveLLMConfig } from "./llm";
 import { findTargetPptxFileForProject } from "@/lib/workbuddy/pptxTargetFinder";
 import { parseSlideStyleEditRequest } from "@/lib/workbuddy/pptxStyleEditor";
@@ -46,6 +47,8 @@ export const RoutedIntentSchema = z.object({
     .optional(),
   /** 摄影/画面主体模式：scene_only 表示纯建筑/场馆/风景空镜无人物 */
   photoMode: z.enum(["auto", "scene_only", "documentary_people", "illustration"]).optional(),
+  /** 配图修改模式（由大模型语义直判）：in_place_edit=基于原图局部保真编辑；fresh_generate=彻底重画换全新画面 */
+  imageEditMode: z.enum(["in_place_edit", "fresh_generate"]).optional(),
   /** 是否应全新文生图（而非在原图基础上图生图编辑，如从人物照换纯场景或彻底换画面） */
   freshGenerate: z.boolean().optional(),
   /** 是否要求删掉页面底部色带/红条/蓝条/白字 */
@@ -68,16 +71,47 @@ export interface ActivePptxOutline {
   }>;
 }
 
+function summarizeSlideTextsForRouting(texts: string[], maxChars = 360): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  let total = 0;
+
+  for (const raw of texts) {
+    // 把全角空格压缩为普通空格，方便「姓　　名」被路由器精准识别为「姓名」
+    const normalized = raw.replace(/\u3000+/g, "").replace(/\s+/g, " ").trim();
+    if (!normalized) continue;
+    // 过滤纯页码如 "02 / 08"
+    if (/^\d{1,2}\s*\/\s*\d{1,2}$/.test(normalized)) continue;
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+
+    // 长段落正文截断保留前 36 字，确保整页中段/下段的标题与字段名（如「MY PROFILE」「姓名」「班级」）全部进入目录！
+    const snippet = normalized.length > 38 ? `${normalized.slice(0, 36)}…` : normalized;
+    const sep = parts.length > 0 ? " | " : "";
+    if (total + sep.length + snippet.length > maxChars) {
+      if (parts.length === 0) {
+        parts.push(snippet.slice(0, maxChars));
+      }
+      break;
+    }
+    parts.push(snippet);
+    total += sep.length + snippet.length;
+  }
+
+  return parts.join(" | ") || "(图片页)";
+}
+
 /**
  * 毫秒级读取收件箱中当前步骤对应的 .pptx 实时目录（Step 4 读《研学方案》，Step 5 读《研学手册》），
- * 让大模型语义路由器能直接根据大意精准推断目标页码！
+ * 覆盖每页从顶到底的全部模块标题与关键字段，让大模型语义路由器能结合文字或截图 100% 精准定位目标页码！
  */
 export async function inspectActivePptxOutline(
   project: Project,
-  hintText = ""
+  hintText = "",
+  preferredFileName?: string | null
 ): Promise<ActivePptxOutline | null> {
   try {
-    const target = await findTargetPptxFileForProject(project, hintText);
+    const target = await findTargetPptxFileForProject(project, hintText, preferredFileName);
     if (!target) return null;
 
     const zip = await JSZip.loadAsync(await fs.readFile(target.fullPath));
@@ -104,7 +138,7 @@ export async function inspectActivePptxOutline(
         bgHex: bgMatch ? bgMatch[1].toUpperCase() : "UNKNOWN",
         picCount,
         shapeCount,
-        summary: texts.slice(0, 4).join(" | ").slice(0, 90) || "(图片页)",
+        summary: summarizeSlideTextsForRouting(texts, 360),
       });
     }
 
@@ -132,9 +166,14 @@ function fallbackDeterministicRoute(
   userMessage: string,
   recentMessages: ChatMessage[],
   project: Project,
-  pptxOutline: ActivePptxOutline | null
+  pptxOutline: ActivePptxOutline | null,
+  activeStage?: ActiveStageContext | null
 ): RoutedIntent {
   const totalSlides = pptxOutline?.totalSlides || 8;
+  const stageSlideNum =
+    activeStage && activeStage.slideNumber >= 1 && activeStage.slideNumber <= totalSlides
+      ? activeStage.slideNumber
+      : null;
 
   if (pptxOutline) {
     const explicitSlideNums = extractSlideNumbersFromText(userMessage);
@@ -154,10 +193,19 @@ function fallbackDeterministicRoute(
         normalizedInstruction: userMessage,
       };
     }
+    if (explicitSlideNums.length === 0 && stageSlideNum && explicitWholeSlide) {
+      return {
+        action: "pptx_slide_delete",
+        slideIndices: [stageSlideNum],
+        normalizedInstruction: userMessage,
+      };
+    }
 
     if (/(撤销|撤回|还原|恢复上一版|恢复原样|退回上一版|改回去)/.test(userMessage)) {
       const m = userMessage.match(/第?\s*(\d+)\s*[页张章]/);
-      const idx = m ? Math.max(1, Math.min(totalSlides, parseInt(m[1], 10))) : totalSlides;
+      const idx = m
+        ? Math.max(1, Math.min(totalSlides, parseInt(m[1], 10)))
+        : stageSlideNum || totalSlides;
       return {
         action: "pptx_undo",
         slideIndices: [idx],
@@ -167,9 +215,15 @@ function fallbackDeterministicRoute(
 
     const styleHit = parseSlideStyleEditRequest(userMessage);
     if (styleHit) {
+      const resolvedStyleSlides =
+        explicitSlideNums.length === 0 &&
+        stageSlideNum &&
+        !/(全部|全套|整份|所有|内页|除了)/.test(userMessage)
+          ? [stageSlideNum]
+          : resolveSlideIndices(styleHit.slideNumbers, totalSlides);
       return {
         action: "pptx_style_edit",
-        slideIndices: resolveSlideIndices(styleHit.slideNumbers, totalSlides),
+        slideIndices: resolvedStyleSlides,
         normalizedInstruction: styleHit.instruction,
         stylePatch: {
           colorLabel: styleHit.colorSpec.label,
@@ -184,9 +238,15 @@ function fallbackDeterministicRoute(
 
     const imgHit = parseSlideImageEditRequest(userMessage);
     if (imgHit) {
+      const resolvedImgSlides =
+        explicitSlideNums.length === 0 &&
+        stageSlideNum &&
+        !/(全部|全套|整份|所有|首页|封面|封底|尾页)/.test(userMessage)
+          ? [stageSlideNum]
+          : resolveSlideIndices(imgHit.slideNumbers, totalSlides);
       return {
         action: "pptx_image_edit",
-        slideIndices: resolveSlideIndices(imgHit.slideNumbers, totalSlides),
+        slideIndices: resolvedImgSlides,
         normalizedInstruction: imgHit.styleInstruction,
         photoMode: "auto",
       };
@@ -201,6 +261,23 @@ function fallbackDeterministicRoute(
         action: wantsFullCardRebuild ? "pptx_content_edit" : "pptx_surgical_edit",
         slideIndices: resolveSlideIndices(contentHit.slideNumbers, totalSlides),
         normalizedInstruction: contentHit.instruction,
+        photoMode: "auto",
+      };
+    }
+
+    // 离线兜底：展播厅正聚焦于某一页且用户发出了明显的页面局部排版/文字编辑指令（未明写页码）时，自动偏向展播厅当前页
+    const looksLikeImplicitSlideEdit =
+      Boolean(stageSlideNum) &&
+      explicitSlideNums.length === 0 &&
+      /(这页|这一页|当页|当前页|这儿|这块|这部分|标题|字号|字体|居中|左对齐|右对齐|拉宽|缩小|放大|调到|挪到|移到|上移|下移|放上面|放下面|互换|对调|底色|背景|色带|红条|蓝条|边框|阴影|渐变|羽化|删掉|去掉|加一个|新增一个|改一下)/.test(
+        userMessage
+      ) &&
+      !/(行程|预算|报价|供应商|大巴|门票|住宿|餐饮|保险|物料|学校|人数|年级|日期)/.test(userMessage);
+    if (looksLikeImplicitSlideEdit && stageSlideNum) {
+      return {
+        action: "pptx_surgical_edit",
+        slideIndices: [stageSlideNum],
+        normalizedInstruction: userMessage,
         photoMode: "auto",
       };
     }
@@ -252,14 +329,19 @@ export async function routeChatIntentWithLLM(params: {
   project: Project;
   llmConfig?: LLMRuntimeConfig;
   images?: string[];
+  activeStage?: ActiveStageContext | null;
 }): Promise<{ intent: RoutedIntent; pptxOutline: ActivePptxOutline | null; usedLLM: boolean }> {
-  const { userMessage, recentMessages, project, llmConfig } = params;
-  const pptxOutline = await inspectActivePptxOutline(project, userMessage);
+  const { userMessage, recentMessages, project, llmConfig, activeStage } = params;
+  const pptxOutline = await inspectActivePptxOutline(
+    project,
+    userMessage,
+    activeStage?.fileName || null
+  );
 
   const resolved = resolveLLMConfig(llmConfig);
   if (!resolved.enabled) {
     return {
-      intent: fallbackDeterministicRoute(userMessage, recentMessages, project, pptxOutline),
+      intent: fallbackDeterministicRoute(userMessage, recentMessages, project, pptxOutline, activeStage),
       pptxOutline,
       usedLLM: false,
     };
@@ -281,12 +363,44 @@ ${pptxOutline.slides
   .join("\n")}`
     : "当前收件箱中暂无已生成的 .pptx 成品文件。";
 
-  const prompt = `你是「研学 Agent 工作台」的语义总控路由器。请彻底理解用户这句话的【真实大意】（自动容忍语音错别字、省略词、口语化表达、以及结合上下文的指代如“也改成…/再浅一点/剩下的也改/就按刚才说的落地/把讲返程那页改一下”），输出唯一最合适的工具路由 JSON。
+  const hasAttachedImages = Array.isArray(params.images) && params.images.length > 0;
+  const imageLocateHint = hasAttachedImages
+    ? `\n## 【多模态截图定位铁律（用户本次附带了 ${params.images!.length} 张最新截图！）】
+- **最新截图视觉主体优先于历史对话**：当用户附带了新的页面截图（哪怕口头只说“把这些线改细”“把这个删掉/改小”等简短指代），请先以**本张最新截图里最显眼、尚未修改的视觉主体**为第一目标，切勿被上一轮历史对话中已经改完的旧区块带偏！
+- 请仔细阅读截图里的标题、字段、关键词或局部版面（例如「手工制作，四步完成 / 选材 / 设计 / 制作 / 修整」上方的四条粗黑横线，或「MY PROFILE / 我的研学档案 / 姓名 / 班级 / 小组」等），再逐页对照下方每页的完整内容索引，精准匹配出截图所属的真实页码填入 \`slideIndices\`！
+- 即使口头未写“第几页”，也必须靠截图里的文字对照目录精准定位到对应页码，**绝不允许瞎猜页码**！
+- 在 \`normalizedInstruction\` 中请把**最新截图里最突出的待修改模块名称与具体对象**准确写出来（例如：“将第6页「手工制作，四步完成」区块中「选材/设计/制作/修整」上方那4条粗黑横线改细”），方便下游编辑器一次精准命中！\n`
+    : "";
 
+  const validStageSlide =
+    pptxOutline &&
+    activeStage &&
+    activeStage.slideNumber >= 1 &&
+    activeStage.slideNumber <= pptxOutline.totalSlides &&
+    (!activeStage.fileName || activeStage.fileName === pptxOutline.fileName)
+      ? activeStage
+      : null;
+
+  const stageFocusHint = validStageSlide
+    ? `\n## 【展播厅当前视口聚焦偏向（强参考信号！）】
+- 用户右侧展播厅当前${
+        validStageSlide.viewMode === "list"
+          ? `处于「全部页纵向平铺」视图，其中 **第 ${validStageSlide.slideNumber} 页**（共 ${validStageSlide.totalSlides} 页）在屏幕上占据可见面积最大（视野占比约 ${Math.round(validStageSlide.visibleRatio * 100)}%）`
+          : `正在单页放映显示 **第 ${validStageSlide.slideNumber} 页**（共 ${validStageSlide.totalSlides} 页）`
+      }${validStageSlide.slideTitle ? `，该页标题为「${validStageSlide.slideTitle}」` : ""}。
+- **页码判定优先级规则**：
+  1. 若用户口头明确说了具体页码或范围（如「第5页」「2-7页」「全部页」「最后一页」），**必须严格按用户明说的页码执行**；
+  2. 若用户附带了截图且截图里的文字/模块清晰命中目录中的某一页（即使不是展播厅当前页），以截图实际所在页为准；若截图较局部难以唯一判定，则优先偏向 **第 ${validStageSlide.slideNumber} 页**；
+  3. **若用户提出 PPT 页面修改/排版/配色/配图/删改/撤销指令但未明说页码（如「把这页标题居中」「这块挪到上面」「背景调浅一点」「换一张图」「字大一点」「删掉底部红条」「撤销刚才的修改」），请默认偏向并锁定展播厅当前页 \`slideIndices: [${validStageSlide.slideNumber}]\`！**
+  4. 若用户是在问咨询/闲聊或改表单/行程/报价/供应商，切勿因为展播厅开着就误判成改 PPT。\n`
+    : "";
+
+  const prompt = `你是「研学 Agent 工作台」的语义总控路由器。请彻底理解用户这句话的【真实大意】（自动容忍语音错别字、省略词、口语化表达、以及结合上下文的指代如“也改成…/再浅一点/剩下的也改/就按刚才说的落地/把讲返程那页改一下”），输出唯一最合适的工具路由 JSON。
+${imageLocateHint}${stageFocusHint}
 ## 可选 action 及严格分流原则（极其重要！）
-1. **"pptx_surgical_edit"**（【修改已有幻灯片内容/局部删减/重构布局的默认首选！】直接读取当前页真实 OOXML 图层树，在**100% 保留原页顶部主视觉、表格、卡片、徽章与精致排版**的基础上，精准原位删除某块、改文字、移动/拉宽剩余元素来重构布局！）：
-   - **所有对已有页面的局部修改、删块、重构布局、改文案、删红条/盖章区/某行字，必须优先选 \`pptx_surgical_edit\`，绝不要破坏原页整页重画！**
-   - 举例：“把第六张成长盖章处的部分给删了，然后重构布局”、“把第5页的文字改通顺一点”、“把底部红条和白字删掉”、“把第3页清单最后两项去掉并拉宽剩余框”、“把第4页标题改一下并居中”。
+1. **"pptx_surgical_edit"**（【修改已有幻灯片内容/局部删减/移动区块位置/上下互换顺序/重构布局的默认首选！】直接读取当前页真实 OOXML 图层树，在**100% 保留原页顶部主视觉、表格、卡片、徽章与精致排版**的基础上，精准原位删除某块、改文字、整体移动/互换区块或拉宽剩余元素来重构布局！）：
+   - **所有对已有页面的局部修改、移动/上移/下移/调换模块位置、消除文字重叠（「字重了 / 压住了 / 叠在一起」优先结合截图理解为文字重叠排版修复，而非改字体粗细）、删块、重构布局、改文案、删红条/盖章区/某行字，必须优先选 \`pptx_surgical_edit\`，绝不要破坏原页整页重画！**
+   - 举例：“把第2页的姓名信息/研学档案部分调到当页上面”、“这块在中间不好看，挪到上面（附截图）”、“把第六张成长盖章处的部分给删了，然后重构布局”、“把第5页的文字改通顺一点”、“把底部红条和白字删掉”、“把第3页清单最后两项去掉并拉宽剩余框”、“把第4页标题改一下并居中”。
 2. **"pptx_slide_delete"**（用户要求**删除整张/整页幻灯片本身**，而不是只删页面里的某个模块时选用！）：
    - 判断关键：仅在用户明确针对“页本身”时说“把第11页删了”“删除第11页整页”“第11页这一页不要了”“删掉第3、4页”“去掉最后一页”等，才选用；重点是整页从 PPT 放映序列中消失。
    - 若用户在页码后点名了任何对象或模块（如“第11页红色发现卡”“第6页成长盖章处”“第3页清单”），即使该对象与页面标题相同，也必须默认选 \`pptx_surgical_edit\` 做页内模块删除/重构，绝不能误删整页；只有用户进一步明确要求“整页都不要了”时才选本动作。
@@ -297,9 +411,10 @@ ${pptxOutline.slides
    - 举例：“2-7张也改成淡蓝色背景”、“全部改成绿色主题”、“中间几页底色太暖了跟封面不搭，调成清爽浅蓝”、“再浅一点”、“其余页都换薄荷绿底色”。
    - 若用户说「全部改成XX主题 / 整份换成XX风格」，必须设 \`slideIndices: [1,2,...,N]\` 且 \`stylePatch.harmonizeAccents: true\`（系统会自动同步改全套内页底色/边框/强调色，并并发把首尾全出血海报主图与遮罩统一调色！）。
    - 必须给出精准 \`slideIndices\`（1-based 整数数组）和美观和谐的 \`stylePatch\`（如绿色主题 \`bgHex:"EAF6EC"\`, \`borderHex:"C2E5CC"\`, \`accentPrimary:"1F5E4B"\`, \`accentSecondary:"2E8B57"\`, \`harmonizeAccents:true\`）。
-5. **"pptx_image_edit"**（仅当已有 PPT，且用户核心诉求是**更换/重画某页或多页的配图、背景图、实拍画面，或把首页/尾页改成某种视觉风格与实拍元素**，且**不需要删改文字或模块结构**时选用！）：
-   - 举例：“首页和尾页全部改成蓝色科技元素加场警示实拍而不是任务实拍”（自动纠偏为场景实拍不要人物 → \`slideIndices:[1,8]\`, \`photoMode:"scene_only"\`, \`freshGenerate:true\`）、“封面小孩太多了换成科技馆建筑外观”、“把第3页的图换一张”、“第一张改成红色风格”。
-   - 若用户明确要换掉画面主体（如不要人物改场景、重画、换一张），设 \`freshGenerate: true\`；若只是在原构图上调色调风格，设 \`freshGenerate: false\`。
+5. **"pptx_image_edit"**（仅当已有 PPT，且用户核心诉求是**修改原配图的某个局部细节/颜色/物体，或更换/重画某页或多页的配图、背景图、实拍画面**，且**不需要删改页面文字或模块结构**时选用！）：
+   - **由你直接根据语义与截图判断 \`imageEditMode\`（绝不靠机械关键词！）**：
+     - **\`imageEditMode: "in_place_edit"\` 且 \`freshGenerate: false\`（原图局部保真编辑）**：用户想保留当前这幅图的画风与主体构图，只改其中某件物品/颜色/细节/光线（例如「改成蓝衣服」「把里面的小锄头换成铁锹」「把草帽去掉」「把天空调晚霞一点」「背景里的风车删掉」「整体亮度提亮」），请在 \`normalizedInstruction\` 中清晰写明「保留原图画风、构图与其余元素，仅做哪项局部修改」，**绝不要擅自改写成整页主题色或要求重画整张图**！
+     - **\`imageEditMode: "fresh_generate"\` 且 \`freshGenerate: true\`（彻底重画换全新画面）**：仅当用户明确要求放弃当前画面主体、换一张全新构图/场景的图（如「封面小孩太多了换成营地建筑实拍空镜」「把第3页的图彻底换一张新的」「不要人物改纯风景实拍」），才选用本模式。
 6. **"pptx_content_edit"**（【仅限用户明确要求彻底抛弃原页版式、重做整页并配全新多张 AI 实拍图卡片】时才选用！）：
    - 举例：“把第7页彻底推倒重做，改成带3张实拍图的三栏总结卡片”、“第4页整个版式不好看，重新配3张实拍图做三栏卡片”。
    - ⚠️ **严禁对《研学手册》或包含大量表格/问答/徽章元素（shapeCount > 15）的精排版页在用户仅要求删一块/改字/微调布局时选用 \`pptx_content_edit\`——那类请求必须走 \`pptx_surgical_edit\`！**
@@ -325,14 +440,15 @@ ${historyText || "（无）"}
 ## 用户最新消息
 ${userMessage}
 
-## 严格只输出合法 JSON
+## 严格只输出合法 JSON（注意：slideIndices 必须严格填写从用户消息或截图中匹配到的真实 1-based 页码，非 PPT 修改操作填 []）
 {
   "action": "pptx_surgical_edit | pptx_slide_delete | pptx_undo | pptx_style_edit | pptx_image_edit | pptx_content_edit | ppt_structure_update | ppt_structure_reset | plan_edit | intake_form | budget_advice | general_chat",
-  "reasoning": "一句话说明为什么选这个动作与目标页码",
-  "slideIndices": [6],
-  "normalizedInstruction": "纠偏错别字并补全上下文后的清晰中文指令",
+  "reasoning": "一句话说明为什么选这个动作与目标页码（若结合了截图，写明截图中看到的关键词）",
+  "slideIndices": [],
+  "normalizedInstruction": "纠偏错别字并补全上下文与截图识别模块名后的清晰中文指令",
   "stylePatch": null,
   "photoMode": "auto | scene_only | documentary_people | illustration",
+  "imageEditMode": "in_place_edit | fresh_generate",
   "freshGenerate": false,
   "removeBottomRibbon": false
 }`;
@@ -364,9 +480,22 @@ ${userMessage}
       };
     }
 
-    if (pptxOutline && routed.action === "pptx_slide_delete" && (!routed.slideIndices || routed.slideIndices.length === 0)) {
+    if (
+      pptxOutline &&
+      (routed.action === "pptx_slide_delete" ||
+        routed.action === "pptx_surgical_edit" ||
+        routed.action === "pptx_style_edit" ||
+        routed.action === "pptx_image_edit" ||
+        routed.action === "pptx_content_edit" ||
+        routed.action === "pptx_undo") &&
+      (!routed.slideIndices || routed.slideIndices.length === 0)
+    ) {
       const extracted = extractSlideNumbersFromText(userMessage);
-      if (extracted.length > 0) routed.slideIndices = extracted;
+      if (extracted.length > 0) {
+        routed.slideIndices = extracted;
+      } else if (validStageSlide) {
+        routed.slideIndices = [validStageSlide.slideNumber];
+      }
     }
 
     // 规范化 slideIndices 到合法范围 [1..totalSlides] 并去重
@@ -398,7 +527,7 @@ ${userMessage}
     return { intent: routed, pptxOutline, usedLLM: true };
   } catch {
     return {
-      intent: fallbackDeterministicRoute(userMessage, recentMessages, project, pptxOutline),
+      intent: fallbackDeterministicRoute(userMessage, recentMessages, project, pptxOutline, activeStage),
       pptxOutline,
       usedLLM: false,
     };

@@ -29,6 +29,23 @@ export interface WorkBuddySlideFocusRequest {
   kind?: "handbook" | "proposal" | null;
 }
 
+export interface ActiveStageContext {
+  /** 展播厅当前打开的 .pptx 文件名 */
+  fileName: string;
+  /** 文件所属类型（方案 / 手册） */
+  kind: "handbook" | "proposal";
+  /** 当前展示页码（单页模式）或平铺滚动时可见面积占比最大的页码（1-based） */
+  slideNumber: number;
+  /** 当前演示文稿总页数 */
+  totalSlides: number;
+  /** 展播厅视图模式：slide=单页放映，list=全部页纵向平铺 */
+  viewMode: "slide" | "list";
+  /** 该页在可见区域中的面积占比（0~1），单页模式为 1 */
+  visibleRatio: number;
+  /** 页面标题摘要（供左侧对话栏实时提示） */
+  slideTitle?: string;
+}
+
 export interface WorkBuddyArtifact {
   id: string;
   fileName: string;

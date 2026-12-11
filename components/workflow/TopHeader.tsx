@@ -329,29 +329,37 @@ export const TopHeader = React.memo(function TopHeader({
             <button
               onClick={onOpenWorkBuddy}
               className="liquid-btn-ghost inline-flex items-center gap-1.5 h-8 pl-1.5 pr-2.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
-              title="主动提交当前项目给 WorkBuddy 生成，并实时回显其产物"
+              title={
+                workBuddyActiveJobs > 0
+                  ? `WorkBuddy 正在后台生成（${workBuddyActiveJobs} 项任务进行中）`
+                  : "主动提交当前项目给 WorkBuddy 生成，并实时回显其产物"
+              }
             >
               <LiquidIcon name="workbuddy" size={22} />
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  workBuddyActiveJobs > 0
-                    ? "bg-[#D97706] animate-pulse"
-                    : workBuddyAutoSync
-                    ? "bg-[#10B981]"
-                    : "bg-[#A8A29E]"
-                }`}
-              />
+              <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+                {workBuddyActiveJobs > 0 && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#D97706] opacity-75" />
+                )}
+                <span
+                  className={`relative inline-flex w-1.5 h-1.5 rounded-full ${
+                    workBuddyActiveJobs > 0
+                      ? "bg-[#D97706]"
+                      : workBuddyAutoSync
+                      ? "bg-[#10B981]"
+                      : "bg-[#A8A29E]"
+                  }`}
+                />
+              </span>
               <span>WorkBuddy</span>
-              {workBuddyActiveJobs > 0 && (
+              {workBuddyActiveJobs > 0 ? (
                 <span className="px-1.5 py-0.5 rounded-full bg-[#FFF9EE] text-[#B45309] border border-[#F5D7A4] text-[10px] font-bold">
-                  待回传 {workBuddyActiveJobs}
+                  {workBuddyActiveJobs}
                 </span>
-              )}
-              {workBuddyCount > 0 && (
+              ) : workBuddyCount > 0 ? (
                 <span className="px-1.5 py-0.5 rounded-full bg-[#B85A2B] text-white text-[10px] font-bold">
                   {workBuddyCount}
                 </span>
-              )}
+              ) : null}
             </button>
 
             {onOpenRagKnowledge && (

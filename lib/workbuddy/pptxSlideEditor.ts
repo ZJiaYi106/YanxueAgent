@@ -59,7 +59,7 @@ export function parseSlideContentEditRequest(
 
   const directSlides = extractSlideNumbersFromText(msg);
   const hasEditVerb =
-    /(改|修改|重写|重做|去掉|删掉|删除|移除|加上|增加|加入|换成|替换|调整|写到|写入|落地|变成|改成|改为|居中|放大|加大|卡片|色带|配色|风格|标题|内容|预算|确认|实拍|场景|空镜|元素|主题)/.test(
+    /(改|修改|重写|重做|去掉|删掉|删除|移除|加上|增加|加入|换成|替换|调整|调到|挪|移|上移|下移|置顶|互换|对调|位置|靠上|靠下|放上面|放下面|放顶部|放底部|写到|写入|落地|变成|改成|改为|居中|放大|加大|卡片|色带|配色|风格|标题|内容|预算|确认|实拍|场景|空镜|元素|主题)/.test(
       msg
     );
 
@@ -1108,6 +1108,7 @@ export async function editPptxSlideContent(params: {
   forcedLayout?: "cover_fullbleed" | "ending_fullbleed";
   photoMode?: PhotoModeHint;
   removeBottomRibbon?: boolean;
+  preferredFileName?: string | null;
 }): Promise<EditPptxSlideResult> {
   const {
     project,
@@ -1120,6 +1121,7 @@ export async function editPptxSlideContent(params: {
     forcedLayout,
     photoMode = "auto",
     removeBottomRibbon,
+    preferredFileName,
   } = params;
   const normalizedInstruction = normalizePhotoIntentText(instruction);
   const resolved = resolveLLMConfig(llmConfig);
@@ -1127,7 +1129,11 @@ export async function editPptxSlideContent(params: {
     throw new Error("当前未配置大模型 API Key，无法智能重排该页 PPT 内容。");
   }
 
-  const targetFile = await findTargetPptxFileForProject(project, normalizedInstruction);
+  const targetFile = await findTargetPptxFileForProject(
+    project,
+    normalizedInstruction,
+    preferredFileName
+  );
   if (!targetFile) {
     throw new Error("收件箱中暂无可编辑的 .pptx 成品，请先点击「提交 WorkBuddy 生成」产出 PPT 后再直接让对话助手修改指定页。");
   }
@@ -1428,9 +1434,13 @@ ${normalizedInstruction}
   };
 }
 
-async function readProjectPptxSlideCount(project: Project, hintText = ""): Promise<number> {
+async function readProjectPptxSlideCount(
+  project: Project,
+  hintText = "",
+  preferredFileName?: string | null
+): Promise<number> {
   try {
-    const targetFile = await findTargetPptxFileForProject(project, hintText);
+    const targetFile = await findTargetPptxFileForProject(project, hintText, preferredFileName);
     if (!targetFile) return 8;
     const zip = await JSZip.loadAsync(await fs.readFile(targetFile.fullPath));
     const count = (await getOrderedSlideParts(zip)).length;
@@ -1453,6 +1463,7 @@ export async function editMultiplePptxSlides(params: {
   orgName?: string;
   photoMode?: PhotoModeHint;
   removeBottomRibbon?: boolean;
+  preferredFileName?: string | null;
 }): Promise<EditPptxSlideResult[]> {
   const results: EditPptxSlideResult[] = [];
   const seenResolved = new Set<number>();
@@ -1460,7 +1471,7 @@ export async function editMultiplePptxSlides(params: {
   const targets = needsExpand
     ? resolveSlideIndices(
         params.slideNumbers,
-        await readProjectPptxSlideCount(params.project, params.instruction)
+        await readProjectPptxSlideCount(params.project, params.instruction, params.preferredFileName)
       )
     : params.slideNumbers;
 
@@ -1475,6 +1486,7 @@ export async function editMultiplePptxSlides(params: {
       orgName: params.orgName,
       photoMode: params.photoMode,
       removeBottomRibbon: params.removeBottomRibbon,
+      preferredFileName: params.preferredFileName,
     });
     if (!seenResolved.has(res.slideIndex)) {
       seenResolved.add(res.slideIndex);

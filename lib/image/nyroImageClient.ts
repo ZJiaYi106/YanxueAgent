@@ -467,8 +467,41 @@ export async function generateSingleImageToFile(params: {
 }
 
 /**
- * 调用 gpt-image-2.6 原生图生图修改接口（POST /images/edits），直接基于原图按指令修改；
- * 若上游网关暂不支持或失败，自动优雅降级为 generateSingleImageToFile。
+ * 使用 sharp 真实解析任意 PNG / JPEG / WebP 缓冲区的宽高比，
+ * 返回最匹配的 gpt-image-2.6 目标尺寸（1536x1024 / 1024x1536 / 1024x1024）。
+ */
+export async function detectImageTargetSize(
+  buf: Buffer
+): Promise<"1536x1024" | "1024x1536" | "1024x1024"> {
+  try {
+    const meta = await sharp(buf).metadata();
+    if (meta.width && meta.height && meta.width > 0 && meta.height > 0) {
+      const ratio = meta.width / meta.height;
+      if (ratio >= 1.15) return "1536x1024";
+      if (ratio <= 0.85) return "1024x1536";
+      return "1024x1024";
+    }
+  } catch {
+    // fallback to header check
+  }
+  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    const w = buf.readUInt32BE(16);
+    const h = buf.readUInt32BE(20);
+    if (w > 0 && h > 0) {
+      const ratio = w / h;
+      if (ratio >= 1.15) return "1536x1024";
+      if (ratio <= 0.85) return "1024x1536";
+      return "1024x1024";
+    }
+  }
+  return "1536x1024";
+}
+
+/**
+ * 调用 gpt-image-2.6 原生图生图修改接口（POST /images/edits），直接基于原图按指令修改：
+ * - 上传前统一经 sharp 转为合规 PNG（长边≤1536px），彻底避免把 JPEG 字节伪装成 image/png 触发 400；
+ * - 默认超时提高到 180 秒以覆盖图生图真实耗时；
+ * - 当 allowTextToImageFallback=false（局部改图，如「改成蓝衣服」）时，失败直接报错保护原图，绝不静默降级为毫无关系的纯文生图覆盖原图！
  */
 export async function editImageWithModel(params: {
   sourceImageBuffer: Buffer;
@@ -478,24 +511,39 @@ export async function editImageWithModel(params: {
   size: "1536x1024" | "1024x1536" | "1024x1024";
   config?: ImageGenConfig;
   timeoutMs?: number;
+  allowTextToImageFallback?: boolean;
 }): Promise<{ localPath: string; remoteUrl?: string; usedEditEndpoint: boolean }> {
   const resolved = resolveImageGenConfig(params.config);
   if (!resolved.enabled) {
     throw new Error("未配置 gpt-image-2.6 API Key");
   }
 
+  // 统一转为标准 PNG 且限制长边≤1536px，确保网关稳定识别并缩短上传耗时
+  let normalizedPngBuffer: Buffer;
+  try {
+    normalizedPngBuffer = await sharp(params.sourceImageBuffer)
+      .resize({ width: 1536, height: 1536, fit: "inside", withoutEnlargement: true })
+      .png()
+      .toBuffer();
+  } catch {
+    normalizedPngBuffer = params.sourceImageBuffer;
+  }
+  const safePngFileName = (params.sourceFileName || "source.png").replace(/\.[^.]+$/, "") + ".png";
+  const allowFallback = params.allowTextToImageFallback !== false;
+  let lastErr: unknown = null;
+
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 80000);
+    const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 180_000);
     try {
       const form = new FormData();
       form.append("model", resolved.model);
       form.append("prompt", params.prompt);
       form.append("size", params.size);
       form.append("n", "1");
-      const bytes = new Uint8Array(params.sourceImageBuffer);
+      const bytes = new Uint8Array(normalizedPngBuffer);
       const blob = new Blob([bytes], { type: "image/png" });
-      form.append("image", blob, params.sourceFileName || "source.png");
+      form.append("image", blob, safePngFileName);
 
       const res = await fetch(`${resolved.baseUrl}/images/edits`, {
         method: "POST",
@@ -508,7 +556,11 @@ export async function editImageWithModel(params: {
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
-        throw new Error(`Image Edit API HTTP ${res.status}: ${errText.slice(0, 180)}`);
+        const err = new Error(`Image Edit API HTTP ${res.status}: ${errText.slice(0, 180)}`);
+        if (isFatalImageGatewayStatus(res.status, errText)) {
+          throw new ImageGatewayFatalError(err.message, res.status);
+        }
+        throw err;
       }
 
       const json = (await res.json()) as {
@@ -530,25 +582,27 @@ export async function editImageWithModel(params: {
         return { localPath: params.outputPath, remoteUrl: item.url, usedEditEndpoint: true };
       }
       throw new Error("Image Edit API 未返回图片数据");
-    } catch {
+    } catch (err) {
+      lastErr = err;
+      if (err instanceof ImageGatewayFatalError) {
+        break;
+      }
       if (attempt < 1) {
         await new Promise((r) => setTimeout(r, 1500));
         continue;
       }
-      // 自动回退到标准生图接口，保证不中断用户改图
-      const fallback = await generateSingleImageToFile({
-        prompt: params.prompt,
-        outputPath: params.outputPath,
-        size: params.size,
-        config: params.config,
-        timeoutMs: params.timeoutMs,
-      });
-      return { ...fallback, usedEditEndpoint: false };
     } finally {
       clearTimeout(timer);
     }
   }
 
+  if (!allowFallback) {
+    throw new Error(
+      `原图局部编辑失败（已中止替换为全新生图以保护原图）：${summarizeImageError(lastErr)}`
+    );
+  }
+
+  // 仅当调用方允许整图回退（如首尾页整体换色调）时才退化到文生图
   const fallback = await generateSingleImageToFile({
     prompt: params.prompt,
     outputPath: params.outputPath,

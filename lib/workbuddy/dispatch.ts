@@ -12,7 +12,13 @@ import {
   WorkBuddyDispatchTarget,
   WorkBuddyTarget,
 } from "@/types/workbuddy";
-import { exportProjectContextForWorkBuddy, saveWorkBuddyArtifact, scanWorkBuddyInbox, stampWorkBuddyArtifactsProject } from "./bridge";
+import {
+  exportProjectContextForWorkBuddy,
+  invalidateWorkBuddySnapshotCache,
+  saveWorkBuddyArtifact,
+  scanWorkBuddyInbox,
+  stampWorkBuddyArtifactsProject,
+} from "./bridge";
 import {
   describeDispatchTarget,
   detectWorkBuddyCli,
@@ -49,13 +55,16 @@ import { NATURAL_COPYWRITING_RULES } from "@/lib/agent/prompts/copywriting";
 
 const execFileAsync = promisify(execFile);
 
-// 跨热重载追踪活跃的 CLI 子进程与取消标记，支持取消任务时同时中止配图批处理与 CLI 进程
+// 跨热重载追踪活跃的 CLI 子进程、完整后台管线与取消标记，防止 reconcile 提前误判完成
 const globalForCli = globalThis as unknown as {
   __wbActiveCliProcs?: Map<string, ChildProcess>;
+  __wbActivePipelineJobIds?: Set<string>;
   __wbCancelledJobs?: Set<string>;
 };
 const activeCliProcs =
   globalForCli.__wbActiveCliProcs || (globalForCli.__wbActiveCliProcs = new Map());
+const activePipelineJobIds =
+  globalForCli.__wbActivePipelineJobIds || (globalForCli.__wbActivePipelineJobIds = new Set());
 const cancelledJobIds =
   globalForCli.__wbCancelledJobs || (globalForCli.__wbCancelledJobs = new Set());
 
@@ -71,6 +80,7 @@ export function cancelActiveCliJob(jobId?: string) {
       }
     }
     activeCliProcs.delete(jobId);
+    activePipelineJobIds.delete(jobId);
     return;
   }
   for (const [id, proc] of Array.from(activeCliProcs.entries())) {
@@ -83,7 +93,9 @@ export function cancelActiveCliJob(jobId?: string) {
       }
     }
     activeCliProcs.delete(id);
+    activePipelineJobIds.delete(id);
   }
+  activePipelineJobIds.clear();
 }
 
 export interface DispatchRequestInput {
@@ -809,7 +821,7 @@ function buildSelfContainedCloudPrompt(params: {
   }
   if (target === "handbook_student" || target === "handbook_both" || target === "all") {
     lines.push(
-      `2. **《研学手册》（面向学生）**：语言适龄活泼，含致同学的一封信、行前物品清单、行程速览、每日跨学科探究任务卡与观测记录表（每天独立成页）、安全守则及研学反思评价页。${
+      `2. **《研学手册》（面向学生）**：语言适龄活泼，含致同学的一封信、行前物品清单、行程速览、每日跨学科探究任务卡与观测记录表（每天独立成页）、安全守则及研学反思评价页；其中第 2 页的「个人研学档案 / 姓名班级信息填写区」默认排在页面上部页眉下方、致同学的一封信正文之前，方便学生翻开手册第一时间填写个人信息且版面重心更稳。${
         allowHandbookPriceOrSupplier
           ? ""
           : " **【写死铁律】《研学手册》严禁写入任何价格、单价、总预算、费用明细（¥/元）及任何供应商/旅行社/车队名称与收款信息！**"
@@ -1070,6 +1082,8 @@ async function runLocalCliPipelineInBackground(params: {
     logBuf += `[${ts}] ${line}\n`;
     if (logBuf.length > 18_000) logBuf = logBuf.slice(-18_000);
   };
+
+  activePipelineJobIds.add(jobId);
 
   try {
     // 阶段 1：提取原有完整底稿，确保零内容丢失
@@ -1406,13 +1420,20 @@ async function runLocalCliPipelineInBackground(params: {
               const inp = block.input || {};
               let brief = "";
               if (block.name === "Read" && typeof inp.file_path === "string") {
-                brief = `读取参考/底稿 ${path.basename(inp.file_path)}`;
+                brief = `正在读取参考样板与底稿（${path.basename(inp.file_path)}）`;
               } else if ((block.name === "Write" || block.name === "Edit") && typeof inp.file_path === "string") {
-                brief = `写入文件 ${path.basename(inp.file_path)}`;
+                brief = `正在编写全页排版脚本（${path.basename(inp.file_path)}）`;
               } else if (block.name === "Bash" && typeof inp.command === "string") {
-                brief = `执行命令 ${inp.command.replace(/\s+/g, " ").slice(0, 90)}`;
+                const cmd = inp.command.replace(/\s+/g, " ");
+                if (/render-pdf-autofit/i.test(cmd)) {
+                  brief = "正在执行防溢出 PDF 排版渲染引擎...";
+                } else if (/\bnode\b|pptx|docx/i.test(cmd)) {
+                  brief = `正在执行排版脚本生成 PPTX/DOCX 成品（${cmd.slice(0, 68)}）`;
+                } else {
+                  brief = `正在执行校验命令（${cmd.slice(0, 72)}）`;
+                }
               } else {
-                brief = `调用工具 ${block.name}`;
+                brief = `正在调用工具 ${block.name}`;
               }
               latestStage = brief;
               appendLog(`⚙️ ${brief}`);
@@ -1466,6 +1487,7 @@ async function runLocalCliPipelineInBackground(params: {
     child.on("error", async (err) => {
       clearTimeout(safetyTimer);
       activeCliProcs.delete(jobId);
+      activePipelineJobIds.delete(jobId);
       if (cancelledJobIds.has(jobId)) return;
       await updateDispatchJobStatus(jobId, {
         status: "failed",
@@ -1477,6 +1499,7 @@ async function runLocalCliPipelineInBackground(params: {
     child.on("close", async (code, signal) => {
       clearTimeout(safetyTimer);
       activeCliProcs.delete(jobId);
+      try {
       if (cancelledJobIds.has(jobId)) {
         cancelledJobIds.delete(jobId);
         return;
@@ -1499,6 +1522,11 @@ async function runLocalCliPipelineInBackground(params: {
       );
 
       if (newlyWritten.length > 0) {
+        appendLog("✨ 成品文件已落盘，正在执行原生渐变平滑优化与演播厅回显核验...");
+        await updateDispatchJobStatus(jobId, {
+          detail: "✨ 成品已落盘，正在执行原生渐变平滑与演播厅回显核验...",
+          cliLog: logBuf.slice(-14_000),
+        });
         // 标记项目归属：CLI 直接落盘的文件未经 saveWorkBuddyArtifact，需补上 projectId 防止跨项目串场
         await stampWorkBuddyArtifactsProject(
           newlyWritten.map((a) => a.fileName),
@@ -1510,6 +1538,8 @@ async function runLocalCliPipelineInBackground(params: {
             await smoothAllScrimsInPptxFile(path.join(inboxDir, art.fileName)).catch(() => {});
           }
         }
+        // 失效桥接快照缓存，确保下一次前端同步在“同一帧”同时拿到已盖章成品 + completed 状态，杜绝闪现空白初始卡
+        invalidateWorkBuddySnapshotCache();
         const names = newlyWritten.map((a) => a.fileName);
         const completionSummary =
           visualAssets.length > 0
@@ -1526,6 +1556,7 @@ async function runLocalCliPipelineInBackground(params: {
           detail: completionSummary,
           cliLog: `${logBuf}\n[DONE] 已自动回显至网页画布：${names.join("、")}`,
         });
+        invalidateWorkBuddySnapshotCache();
         return;
       }
 
@@ -1591,8 +1622,12 @@ async function runLocalCliPipelineInBackground(params: {
           : "CodeBuddy CLI 已结束，但未在收件箱检测到预期格式文件，请点开「执行日志」查看具体输出。",
         cliLog: `${logBuf}\n[EXIT 0] 未检测到目标文件落盘。`,
       });
+      } finally {
+        activePipelineJobIds.delete(jobId);
+      }
     });
   } catch (err: unknown) {
+    activePipelineJobIds.delete(jobId);
     if (cancelledJobIds.has(jobId)) {
       cancelledJobIds.delete(jobId);
       return;

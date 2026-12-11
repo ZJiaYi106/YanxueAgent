@@ -299,10 +299,26 @@ export function wantsDeleteBottomRibbon(rawText: string): boolean {
 }
 
 /**
+ * 判断用户是否只是在修改原图中的某个具体局部物件/细节（如「改成蓝衣服」「把黄色外套换蓝色」「把帽子去掉」「书包换绿色」），
+ * 而非要更换整页背景色/整套主题风格或彻底重画一张全新画面。
+ */
+export function isLocalizedObjectImageEdit(rawText: string): boolean {
+  const text = normalizePhotoIntentText(rawText || "");
+  if (!text) return false;
+  if (/(重新生成|重画|换一张|换成全新|彻底换|不要原图|重拍|整页|全套|全部|主题色|主题风格|整体色调|页面背景|底色)/.test(text)) {
+    return false;
+  }
+  return /(衣服|外套|雨衣|冲锋衣|上衣|卫衣|夹克|校服|T恤|裤子|裙子|帽子|草帽|渔夫帽|书包|背包|水杯|水壶|笔记本|本子|彩笔|画笔|笔|挂绳|工牌|鞋子|雨伞|旗帜|花朵|树叶|大巴|车身|头发|表情|细节|局部|这件|这个物品)/.test(
+    text
+  );
+}
+
+/**
  * 判断是否要求彻底替换画面主体（如从人物照换成纯场景空镜），此时应直接文生图而不是在旧人物图上做 img2img edit。
  */
 export function wantsFreshImageOverEdit(rawText: string): boolean {
   const text = normalizePhotoIntentText(rawText);
+  if (isLocalizedObjectImageEdit(text)) return false;
   return (
     wantsSceneOnlyPhotography(text) ||
     /(重新生成|重画|换一张|换掉|换成全新|彻底换|不要原图|重拍)/.test(text)
@@ -321,15 +337,29 @@ export interface ColorThemeOverride {
 export function detectColorPaletteOverride(rawText: string): ColorThemeOverride {
   const instruction = normalizePhotoIntentText(rawText);
 
+  // 局部改某个物体的颜色（如「改成蓝衣服」「绿水杯」「红帽子」）绝不能触发整页主题配色覆盖！
+  if (isLocalizedObjectImageEdit(instruction)) {
+    return {
+      matched: false,
+      label: "保持原图配色",
+      primaryHex: "1D4ED8",
+      secondaryHex: "C88A2E",
+      coverScrimHex: "0B1F3A",
+      promptStyle: "",
+    };
+  }
+
   if (/(蓝色|科技蓝|天蓝|深蓝|蓝底|蓝金|蓝色科技)/.test(instruction)) {
+    const wantsSciTech = /(科技|未来|航天|人工智能|AI|机器人|赛博|创新|科博|数字)/i.test(instruction);
     return {
       matched: true,
-      label: "蓝色科技",
+      label: wantsSciTech ? "蓝色科技" : "清透蓝色",
       primaryHex: "1D4ED8",
       secondaryHex: "0EA5E9",
       coverScrimHex: "071936",
-      promptStyle:
-        "Modern crisp deep cobalt-blue and luminous cyan sci-tech visual atmosphere, sleek architectural glass & glowing sapphire light reflections, authentic high-tech science museum & innovation aesthetic, strictly blue sci-tech dominant palette (NO red background)",
+      promptStyle: wantsSciTech
+        ? "Modern crisp deep cobalt-blue and luminous cyan sci-tech visual atmosphere, sleek architectural glass & glowing sapphire light reflections, authentic high-tech science museum & innovation aesthetic, strictly blue sci-tech dominant palette (NO red background)"
+        : "Clean, refined cobalt-blue and clear sky-blue color palette, balanced natural lighting, harmonious blue accents (NO unrelated sci-fi or space elements)",
     };
   }
   if (/(中国红|红底|红色|喜庆红|赤红|朱红|红金|暖红)/.test(instruction)) {
