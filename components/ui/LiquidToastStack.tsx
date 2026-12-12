@@ -45,7 +45,7 @@ export function LiquidToastStack({ items, onDismiss }: LiquidToastStackProps) {
     <div
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="fixed top-[72px] right-5 z-50 w-[308px] max-w-[88vw] select-none"
+      className="fixed bottom-5 right-5 z-50 w-[308px] max-w-[88vw] select-none"
       style={{
         height: hovered ? `${visible.length * 64}px` : `${56 + (visible.length - 1) * 10}px`,
         transition: "height 320ms cubic-bezier(0.34, 1.24, 0.64, 1)",
@@ -62,11 +62,11 @@ export function LiquidToastStack({ items, onDismiss }: LiquidToastStackProps) {
             key={item.id}
             style={{
               position: "absolute",
-              top: 0,
+              bottom: 0,
               left: 0,
               right: 0,
               zIndex: visible.length - idx,
-              transform: `translate3d(0, ${stackY}px, 0) scale(${stackScale})`,
+              transform: `translate3d(0, ${-stackY}px, 0) scale(${stackScale})`,
               opacity: stackOpacity,
               transition: `transform 360ms cubic-bezier(0.34, 1.28, 0.64, 1) ${idx * 55}ms, opacity 240ms ease ${idx * 45}ms`,
             }}

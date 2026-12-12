@@ -100,9 +100,9 @@ export function WorkBuddyDispatchBanner({
   };
 
   return (
-    <div className={`rounded-2xl border p-4 shadow-xs transition-all ${borderCls}`}>
+    <div className={`rounded-2xl border p-4 shadow-xs transition-all overflow-hidden ${borderCls}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0 flex-1">
+        <div className="flex items-start gap-3 min-w-[240px] flex-1">
           <div
             className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
               isCompleted

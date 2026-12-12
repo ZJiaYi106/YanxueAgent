@@ -7,6 +7,25 @@ export type CameraMode = "overview" | "handoff" | "patrol" | "follow";
 
 export type AgentStateKind = "working" | "moving" | "handoff" | "idle" | "alert";
 
+export type AgentMicroAction =
+  | "typing"
+  | "roaming"
+  | "sip_coffee"
+  | "stretch"
+  | "jump_joy"
+  | "thinking"
+  | "scan_rag"
+  | "flip_archive"
+  | "wave";
+
+export type AgentCarriedItem =
+  | "none"
+  | "coffee"
+  | "doc"
+  | "rag_chip"
+  | "supplier_folder"
+  | "stamp";
+
 export interface Point {
   x: number;
   y: number;
@@ -35,6 +54,8 @@ export interface StudioRoom {
   door: Point;
   corridorNode: string;
   seatPos: Point;
+  /** 房间内安全可走动点位（严格避开桌椅/机柜/墙壁，用于小机器人在工作区内自由跑动） */
+  roamSpots: Point[];
   stepId?: StepId;
 }
 
@@ -49,6 +70,8 @@ export interface StudioAgentDef {
   accentColor: string;
   visorColor: string;
   accessory: "antenna" | "glasses" | "headphones" | "beret" | "crown" | "badge";
+  /** 该角色偏好的趣味口头禅（用于日常小动作与点击互动） */
+  quips: string[];
 }
 
 export interface StudioAgentRuntime extends StudioAgentDef {
@@ -61,6 +84,34 @@ export interface StudioAgentRuntime extends StudioAgentDef {
   bubbleText: string;
   bubbleTimer: number;
   taskLabel: string;
+  /** 当前微小动作（打字/伸懒腰/喝咖啡/扫描RAG/翻阅商库/挥手跳跃等） */
+  microAction: AgentMicroAction;
+  microTimer: number;
+  /** 距离下一次自主跑动/支线取材的倒计时（秒） */
+  roamCooldown: number;
+  /** 当前手持像素小道具 */
+  carriedItem: AgentCarriedItem;
+  /** 支线任务目标（如去 RAG 检索、去供应商实库查档、去茶歇吧接咖啡） */
+  errand?: {
+    kind: "rag" | "supplier" | "cafe" | "lounge" | "showcase";
+    targetRoomId: string;
+    phase: "going" | "acting" | "returning";
+    timer: number;
+    say: string;
+  } | null;
+}
+
+export interface StudioCatRuntime {
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facing: "left" | "right";
+  mode: "walk" | "nap" | "play";
+  timer: number;
+  walkPhase: number;
+  bubbleText: string;
+  bubbleTimer: number;
 }
 
 export interface HandoffChoreography {
@@ -69,10 +120,16 @@ export interface HandoffChoreography {
   badgeText: string;
   fromAgentId: string;
   toAgentId: string;
+  /** 单人或双人协作类型：pair=双人走廊/会议室交接，solo_room=单人进入公共中枢互动（如 RAG/供应商库/交付墙） */
+  kind?: "pair" | "solo_room";
+  focusRoomId?: string;
   meetingPoint: Point;
   meetingNode: string;
   fromSay: string;
   toSay: string;
+  fromAction?: AgentMicroAction;
+  toAction?: AgentMicroAction;
+  carryAfter?: AgentCarriedItem;
   eventLog: string;
   stepId: StepId;
 }
@@ -145,7 +202,7 @@ for (const [a, b] of CORRIDOR_EDGES) {
   (ADJACENCY[b] ||= []).push(a);
 }
 
-/** 研学 Agent 专属数字工坊平面（8 大工位 + 5 大协作/知识/茶歇公共区） */
+/** 研学 Agent 专属数字工坊平面（8 大工位 + 5 大协作/知识/商库/茶歇公共区） */
 export const STUDIO_ROOMS: StudioRoom[] = [
   // ===== 第一排（窗景下方）=====
   {
@@ -161,7 +218,13 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "desk",
     door: { x: 126, y: 174 },
     corridorNode: "t_left",
-    seatPos: { x: 126, y: 128 },
+    seatPos: { x: 126, y: 132 },
+    roamSpots: [
+      { x: 70, y: 136 },
+      { x: 126, y: 132 },
+      { x: 184, y: 134 },
+      { x: 152, y: 152 },
+    ],
     stepId: 1,
   },
   {
@@ -177,7 +240,13 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "desk",
     door: { x: 355, y: 174 },
     corridorNode: "t_midL",
-    seatPos: { x: 355, y: 128 },
+    seatPos: { x: 355, y: 132 },
+    roamSpots: [
+      { x: 306, y: 136 },
+      { x: 355, y: 132 },
+      { x: 406, y: 135 },
+      { x: 332, y: 152 },
+    ],
     stepId: 2,
   },
   {
@@ -192,7 +261,12 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "lounge",
     door: { x: 585, y: 174 },
     corridorNode: "t_midR",
-    seatPos: { x: 585, y: 136 },
+    seatPos: { x: 585, y: 148 },
+    roamSpots: [
+      { x: 526, y: 148 },
+      { x: 585, y: 150 },
+      { x: 644, y: 146 },
+    ],
   },
   {
     id: "resources",
@@ -207,7 +281,13 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "desk",
     door: { x: 830, y: 174 },
     corridorNode: "t_right",
-    seatPos: { x: 830, y: 128 },
+    seatPos: { x: 830, y: 132 },
+    roamSpots: [
+      { x: 774, y: 136 },
+      { x: 830, y: 132 },
+      { x: 888, y: 135 },
+      { x: 856, y: 152 },
+    ],
     stepId: 3,
   },
 
@@ -225,12 +305,19 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "desk",
     door: { x: 228, y: 254 },
     corridorNode: "m_j1_u",
-    seatPos: { x: 126, y: 264 },
+    seatPos: { x: 126, y: 278 },
+    roamSpots: [
+      { x: 72, y: 280 },
+      { x: 126, y: 278 },
+      { x: 186, y: 278 },
+      { x: 196, y: 256 },
+    ],
     stepId: 4,
   },
   {
     id: "suppliers_archive",
     label: "24家供应商实库",
+    sublabel: "资质 · 报价 · 核验台",
     x: 24,
     y: 316,
     w: 204,
@@ -240,14 +327,20 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "archive",
     door: { x: 228, y: 360 },
     corridorNode: "m_j1_d",
-    seatPos: { x: 126, y: 374 },
+    seatPos: { x: 162, y: 382 },
+    roamSpots: [
+      { x: 76, y: 384 },
+      { x: 132, y: 384 },
+      { x: 186, y: 378 },
+    ],
+    stepId: 3,
   },
 
   // ===== 中排中左：智学 RAG 服务器 + 灵感茶歇吧 =====
   {
     id: "rag_server",
     label: "智学知识库 RAG",
-    sublabel: "27 份蓝本 · 43 词条",
+    sublabel: "27 份蓝本 · 44 百科",
     x: 268,
     y: 206,
     w: 176,
@@ -255,9 +348,15 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     floorColor: "#D6DCE0",
     headerColor: "#354B53",
     kind: "server",
-    door: { x: 356, y: 302 },
+    door: { x: 444, y: 263 },
     corridorNode: "m_j2_u",
-    seatPos: { x: 356, y: 274 },
+    seatPos: { x: 356, y: 282 },
+    roamSpots: [
+      { x: 308, y: 284 },
+      { x: 356, y: 282 },
+      { x: 406, y: 278 },
+    ],
+    stepId: 2,
   },
   {
     id: "cafe",
@@ -271,7 +370,12 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "cafe",
     door: { x: 444, y: 356 },
     corridorNode: "m_j2_d",
-    seatPos: { x: 356, y: 376 },
+    seatPos: { x: 356, y: 380 },
+    roamSpots: [
+      { x: 306, y: 382 },
+      { x: 356, y: 380 },
+      { x: 404, y: 376 },
+    ],
   },
 
   // ===== 中排中右：AI 总策划协作会议室 =====
@@ -287,7 +391,12 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "meeting",
     door: { x: 482, y: 263 },
     corridorNode: "m_j2_u",
-    seatPos: { x: 585, y: 294 },
+    seatPos: { x: 585, y: 318 },
+    roamSpots: [
+      { x: 530, y: 320 },
+      { x: 585, y: 320 },
+      { x: 640, y: 318 },
+    ],
   },
 
   // ===== 中排右：WorkBuddy 视觉演播厅 + 定稿展陈区 =====
@@ -304,7 +413,13 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "desk",
     door: { x: 724, y: 254 },
     corridorNode: "m_j3_u",
-    seatPos: { x: 830, y: 264 },
+    seatPos: { x: 830, y: 278 },
+    roamSpots: [
+      { x: 774, y: 280 },
+      { x: 830, y: 278 },
+      { x: 888, y: 278 },
+      { x: 754, y: 258 },
+    ],
     stepId: 4,
   },
   {
@@ -319,7 +434,13 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "showcase",
     door: { x: 724, y: 360 },
     corridorNode: "m_j3_d",
-    seatPos: { x: 830, y: 374 },
+    seatPos: { x: 830, y: 384 },
+    roamSpots: [
+      { x: 774, y: 384 },
+      { x: 830, y: 384 },
+      { x: 886, y: 384 },
+    ],
+    stepId: 6,
   },
 
   // ===== 下排房间 =====
@@ -336,7 +457,13 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "desk",
     door: { x: 129, y: 432 },
     corridorNode: "b_left",
-    seatPos: { x: 129, y: 496 },
+    seatPos: { x: 129, y: 508 },
+    roamSpots: [
+      { x: 74, y: 510 },
+      { x: 129, y: 508 },
+      { x: 186, y: 508 },
+      { x: 158, y: 454 },
+    ],
     stepId: 5,
   },
   {
@@ -352,7 +479,13 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "desk",
     door: { x: 366, y: 432 },
     corridorNode: "b_midL",
-    seatPos: { x: 357, y: 496 },
+    seatPos: { x: 357, y: 508 },
+    roamSpots: [
+      { x: 306, y: 510 },
+      { x: 357, y: 508 },
+      { x: 408, y: 508 },
+      { x: 334, y: 456 },
+    ],
     stepId: 6,
   },
   {
@@ -367,7 +500,12 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "review",
     door: { x: 593, y: 432 },
     corridorNode: "b_midR",
-    seatPos: { x: 585, y: 496 },
+    seatPos: { x: 585, y: 506 },
+    roamSpots: [
+      { x: 534, y: 508 },
+      { x: 585, y: 506 },
+      { x: 636, y: 508 },
+    ],
     stepId: 6,
   },
   {
@@ -383,7 +521,13 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     kind: "desk",
     door: { x: 830, y: 432 },
     corridorNode: "b_right",
-    seatPos: { x: 830, y: 496 },
+    seatPos: { x: 830, y: 508 },
+    roamSpots: [
+      { x: 774, y: 510 },
+      { x: 830, y: 508 },
+      { x: 888, y: 508 },
+      { x: 804, y: 456 },
+    ],
     stepId: 6,
   },
 ];
@@ -405,6 +549,7 @@ export const STUDIO_AGENTS: StudioAgentDef[] = [
     accentColor: "#9ED6D6",
     visorColor: "#E8FFF9",
     accessory: "antenna",
+    quips: ["核对师生比 1:15 中~", "收到新表单，滴！", "老师免单开关已锁牢", "伸个懒腰继续收需求"],
   },
   {
     id: "agent_planner",
@@ -417,6 +562,7 @@ export const STUDIO_AGENTS: StudioAgentDef[] = [
     accentColor: "#F5C29B",
     visorColor: "#FFF5E8",
     accessory: "crown",
+    quips: ["查下和风天气和高德车程", "去 RAG 翻翻新课标蓝本", "行程绝不撞周一闭馆！", "灵光一闪，加个探究实验！"],
   },
   {
     id: "agent_resource",
@@ -429,6 +575,7 @@ export const STUDIO_AGENTS: StudioAgentDef[] = [
     accentColor: "#F6DB9A",
     visorColor: "#FFFBE8",
     accessory: "glasses",
+    quips: ["24家真实商库零模拟！", "按天按餐精算预算中…", "再去档案库复核下税号", "人均控制在预算红线内 ✓"],
   },
   {
     id: "agent_proposal",
@@ -441,6 +588,7 @@ export const STUDIO_AGENTS: StudioAgentDef[] = [
     accentColor: "#BFD0A5",
     visorColor: "#F4FFE8",
     accessory: "beret",
+    quips: ["拒绝公文腔，写自然中文", "去 RAG 核对下参考结构", "打字手速 120 字/分！", "刚打印出方案校对稿"],
   },
   {
     id: "agent_visual",
@@ -453,6 +601,7 @@ export const STUDIO_AGENTS: StudioAgentDef[] = [
     accentColor: "#F4B082",
     visorColor: "#FFF2E6",
     accessory: "headphones",
+    quips: ["暖纸白底配纪实实拍超赞", "原位手术改行楷零重画！", "刚清完粗黑发丝线描边", "听着歌调色最顺手~"],
   },
   {
     id: "agent_handbook",
@@ -465,6 +614,7 @@ export const STUDIO_AGENTS: StudioAgentDef[] = [
     accentColor: "#CCB8DD",
     visorColor: "#F8F0FF",
     accessory: "beret",
+    quips: ["学生手册绝不漏报价！", "去 RAG 借个探究任务模组", "打勾区和观察表排整齐咯", "A5 口袋版拿在手里刚好"],
   },
   {
     id: "agent_reflection",
@@ -477,6 +627,7 @@ export const STUDIO_AGENTS: StudioAgentDef[] = [
     accentColor: "#A5C8E4",
     visorColor: "#EBF6FF",
     accessory: "badge",
+    quips: ["过夜与住宿口径已核验", "去商库复查重复主体提醒", "五维反思一处不放过！", "一键修复后自动复检 ✓"],
   },
   {
     id: "agent_memory",
@@ -489,6 +640,7 @@ export const STUDIO_AGENTS: StudioAgentDef[] = [
     accentColor: "#E5CA98",
     visorColor: "#FFF8EA",
     accessory: "glasses",
+    quips: ["Word/PPT/Excel/ZIP 齐活", "写入长期记忆随时复用", "交付墙金框已挂好~", "每页保留 5 份撤销快照"],
   },
 ];
 
@@ -523,7 +675,17 @@ function nearestCorridorNode(pt: Point): string {
   return best;
 }
 
-/** 计算两个坐标之间严格沿走廊行走的折线路径 */
+/** 判断坐标是否位于某个房间内部 */
+export function findRoomContainingPoint(pt: Point): StudioRoom | null {
+  for (const r of STUDIO_ROOMS) {
+    if (pt.x >= r.x + 2 && pt.x <= r.x + r.w - 2 && pt.y >= r.y + 2 && pt.y <= r.y + r.h - 2) {
+      return r;
+    }
+  }
+  return null;
+}
+
+/** 计算两个坐标之间严格沿走廊行走的折线路径（若起点终点同屋则直接室内漫步！） */
 export function buildCorridorPath(
   from: Point,
   fromRoomId: string | null,
@@ -531,39 +693,49 @@ export function buildCorridorPath(
   toRoomId: string | null,
   explicitTargetNode?: string
 ): Point[] {
-  const pts: Point[] = [];
-  const startRoom = fromRoomId ? ROOM_BY_ID[fromRoomId] : null;
-  const endRoom = toRoomId ? ROOM_BY_ID[toRoomId] : null;
+  const actualStartRoom = (fromRoomId ? ROOM_BY_ID[fromRoomId] : null) || findRoomContainingPoint(from);
+  const actualEndRoom = (toRoomId ? ROOM_BY_ID[toRoomId] : null) || findRoomContainingPoint(to);
 
-  let startNode = nearestCorridorNode(from);
-  if (startRoom && Math.hypot(from.x - startRoom.seatPos.x, from.y - startRoom.seatPos.y) < 42) {
-    pts.push({ ...startRoom.door });
-    startNode = startRoom.corridorNode;
+  // 同屋短距移动（工作区内自由跑动）：直接直线走向目标点位，轻快自然
+  if (actualStartRoom && actualEndRoom && actualStartRoom.id === actualEndRoom.id) {
+    return [{ ...to }];
   }
 
-  const endNode = explicitTargetNode || endRoom?.corridorNode || nearestCorridorNode(to);
+  const pts: Point[] = [];
+  let startNode = nearestCorridorNode(from);
+  if (actualStartRoom) {
+    pts.push({ ...actualStartRoom.door });
+    startNode = actualStartRoom.corridorNode;
+  }
+
+  const endNode = explicitTargetNode || actualEndRoom?.corridorNode || nearestCorridorNode(to);
   const nodeIds = shortestNodePath(startNode, endNode);
   for (const nid of nodeIds) {
     pts.push({ ...CORRIDOR_NODES[nid] });
   }
 
-  if (endRoom && Math.hypot(to.x - endRoom.seatPos.x, to.y - endRoom.seatPos.y) < 42) {
-    pts.push({ ...endRoom.door });
+  if (actualEndRoom) {
+    pts.push({ ...actualEndRoom.door });
   }
   pts.push({ ...to });
   return pts;
 }
 
-/** 基于真实项目数据动态编排 6 幕真实业务协作交接脚本 */
+/** 基于真实项目数据动态编排 10 幕真实业务协作脚本（大幅强化 RAG 知识库与 24 家供应商实库互动！） */
 export function buildProjectChoreographies(snapshot: StudioLiveSnapshot): HandoffChoreography[] {
   const { project, workBuddyCount, workBuddyActiveJobs } = snapshot;
   const school = (project.form.schoolName || "当前学校").slice(0, 10);
   const dest = (project.form.destination || "目的地").slice(0, 6);
-  const students = project.form.studentCount || 120;
-  const teachers = project.form.teacherCount || 8;
-  const days = Math.max(1, project.form.days || 1);
-  const theme = (project.form.courseTheme || "综合实践").slice(0, 6);
+  const students = project.form.studentCount || 90;
+  const teachers = project.form.teacherCount || 6;
+  const days = Math.max(1, project.form.days || 2);
+  const rawTheme =
+    project.form.courseTheme === "其它"
+      ? project.form.customTheme || "综合实践"
+      : project.form.courseTheme || "综合实践";
+  const theme = rawTheme.slice(0, 6);
   const budgetTotal = project.budget?.total || 0;
+  const selectedSupCount = project.resources?.selections?.length || 0;
   const reviewScore = project.review?.score;
 
   return [
@@ -571,79 +743,178 @@ export function buildProjectChoreographies(snapshot: StudioLiveSnapshot): Handof
       id: "h_intake_plan",
       stepCode: "01",
       badgeText: "01 需求交接",
+      kind: "pair",
       fromAgentId: "agent_intake",
       toAgentId: "agent_planner",
       meetingPoint: { x: 248, y: 188 },
       meetingNode: "t_j1",
       fromSay: `${school} ${students}生+${teachers}师，已齐备`,
       toSay: `收到！按${dest}${days}日${theme}拆课标`,
-      eventLog: `需求采集官向总策划移交「${school} · ${students}生」表单`,
+      fromAction: "wave",
+      toAction: "thinking",
+      carryAfter: "doc",
+      eventLog: `需求采集官向总策划移交「${school} · ${students}生」完整团单`,
       stepId: 2,
     },
     {
-      id: "h_plan_rag",
+      id: "h_planner_rag_deep",
       stepCode: "02",
-      badgeText: "02 智库检索",
+      badgeText: "02 智库 RAG 检索",
+      kind: "solo_room",
+      focusRoomId: "rag_server",
       fromAgentId: "agent_planner",
-      toAgentId: "agent_proposal",
-      meetingPoint: { x: 463, y: 263 },
+      toAgentId: "agent_planner",
+      meetingPoint: { x: 356, y: 282 },
       meetingNode: "m_j2_u",
-      fromSay: `调取智学 RAG 27 份蓝本对标行程`,
-      toSay: `已锁定${days}日框架，同步方案大纲`,
-      eventLog: `总策划与撰稿官在智库中枢完成 ${days} 日课程与目录对齐`,
+      fromSay: `扫描智学 RAG 27 份蓝本，检索「${theme}」课标`,
+      toSay: `命中研学智库词条！同步携芯片回规划室`,
+      fromAction: "scan_rag",
+      toAction: "jump_joy",
+      carryAfter: "rag_chip",
+      eventLog: `总策划进入「智学知识库 RAG」检索 27 份蓝本与课标锚点`,
       stepId: 2,
+    },
+    {
+      id: "h_resource_supplier_lookup",
+      stepCode: "03",
+      badgeText: "03 供应商实库查档",
+      kind: "solo_room",
+      focusRoomId: "suppliers_archive",
+      fromAgentId: "agent_resource",
+      toAgentId: "agent_resource",
+      meetingPoint: { x: 146, y: 382 },
+      meetingNode: "m_j1_d",
+      fromSay: `翻查 24 家真实商库档案，筛选${dest}基地与车队`,
+      toSay:
+        selectedSupCount > 0
+          ? `已核验 ${selectedSupCount} 家勾选单位税号与开户行 ✓`
+          : `24 家真实合作单位已分类建档，随时勾选报价`,
+      fromAction: "flip_archive",
+      toAction: "jump_joy",
+      carryAfter: "supplier_folder",
+      eventLog: `计调官走进「24家供应商实库」核验基地/大巴资质与收款档案`,
+      stepId: 3,
     },
     {
       id: "h_plan_resource",
-      stepCode: "03",
-      badgeText: "03 商库核价",
+      stepCode: "04",
+      badgeText: "04 商库核价联动",
+      kind: "pair",
       fromAgentId: "agent_planner",
       toAgentId: "agent_resource",
       meetingPoint: { x: 706, y: 188 },
       meetingNode: "t_j3",
-      fromSay: `请按${students}人匹配${dest}实库资源`,
+      fromSay: `按${students}生${days}日核算基地、大巴与餐宿`,
       toSay:
         budgetTotal > 0
-          ? `24家实库联调完成，合计 ¥${budgetTotal.toLocaleString("zh-CN")}`
-          : `已挂载24家实库，等待填入单价核算`,
-      eventLog: `计调官接手 ${dest} 基地/大巴/餐饮供应商匹配与报价测算`,
+          ? `真实报价落表完成，合计 ¥${budgetTotal.toLocaleString("zh-CN")}`
+          : `已就绪 24 家真实商库，等待填报分项单价`,
+      fromAction: "thinking",
+      toAction: "wave",
+      carryAfter: "supplier_folder",
+      eventLog: `总策划与计调官核对 ${dest} 资源配置与分项预算红线`,
       stepId: 3,
     },
     {
+      id: "h_proposal_rag_sync",
+      stepCode: "05",
+      badgeText: "05 方案 RAG 蓝本对标",
+      kind: "pair",
+      focusRoomId: "rag_server",
+      fromAgentId: "agent_proposal",
+      toAgentId: "agent_planner",
+      meetingPoint: { x: 356, y: 282 },
+      meetingNode: "m_j2_u",
+      fromSay: `在智学 RAG 对标同类方案目录与安全规范`,
+      toSay: `已过滤无关模板，锁定${theme}结构蓝本！`,
+      fromAction: "scan_rag",
+      toAction: "scan_rag",
+      carryAfter: "rag_chip",
+      eventLog: `撰稿官与总策划在「智学知识库 RAG」完成 11 章方案结构对标`,
+      stepId: 4,
+    },
+    {
       id: "h_proposal_visual",
-      stepCode: "04",
-      badgeText: workBuddyActiveJobs > 0 ? "04 视觉生图中" : "04 演播精修",
+      stepCode: "06",
+      badgeText: workBuddyActiveJobs > 0 ? "06 视觉生图中" : "06 演播精修",
+      kind: "pair",
+      focusRoomId: "meeting",
       fromAgentId: "agent_proposal",
       toAgentId: "agent_visual",
-      meetingPoint: { x: 585, y: 294 },
+      meetingPoint: { x: 585, y: 318 },
       meetingNode: "m_j2_u",
-      fromSay: `11章正文已定稿，请出实景 PPT`,
+      fromSay: `方案正文已齐备，请出实景拼贴 PPT`,
       toSay:
         workBuddyActiveJobs > 0
           ? `WorkBuddy 正在全页渲染 ${workBuddyActiveJobs} 项任务`
           : workBuddyCount > 0
-          ? `演播厅已同步 ${workBuddyCount} 份视觉成品`
-          : `随时待命，支持单页手术式精修`,
+          ? `演播厅已同步 ${workBuddyCount} 份视觉定稿`
+          : `随时待命，支持多模态截图原位手术精修`,
+      fromAction: "wave",
+      toAction: "jump_joy",
+      carryAfter: "doc",
       eventLog: `撰稿官与视觉官在 AI 总策划室交接《研学方案》视觉渲染`,
       stepId: 4,
     },
     {
+      id: "h_handbook_rag_fetch",
+      stepCode: "07",
+      badgeText: "07 手册 RAG 模组取材",
+      kind: "solo_room",
+      focusRoomId: "rag_server",
+      fromAgentId: "agent_handbook",
+      toAgentId: "agent_handbook",
+      meetingPoint: { x: 342, y: 282 },
+      meetingNode: "m_j2_u",
+      fromSay: `调取 RAG 学生探究任务单与 A5 印刷模组`,
+      toSay: `拿到模组芯片！严格屏蔽价格与供应商信息`,
+      fromAction: "scan_rag",
+      toAction: "jump_joy",
+      carryAfter: "rag_chip",
+      eventLog: `手册师前往「智学知识库 RAG」提取适龄探究任务单模组`,
+      stepId: 5,
+    },
+    {
       id: "h_visual_handbook",
-      stepCode: "05",
-      badgeText: "05 手册排版",
+      stepCode: "08",
+      badgeText: "08 手册配图协同",
+      kind: "pair",
       fromAgentId: "agent_visual",
       toAgentId: "agent_handbook",
       meetingPoint: { x: 248, y: 416 },
       meetingNode: "b_j1",
-      fromSay: `同步${dest}实景配图给学生手册`,
-      toSay: `收到！按探究任务单排 A4/A5 印刷版`,
+      fromSay: `同步${dest}专属实景配图给学生手册`,
+      toSay: `收到！已自动清理细线描边并排版定稿`,
+      fromAction: "wave",
+      toAction: "jump_joy",
+      carryAfter: "doc",
       eventLog: `视觉官向手册师同步配图资产，生成学生研学手册`,
       stepId: 5,
     },
     {
+      id: "h_reflection_supplier_audit",
+      stepCode: "09",
+      badgeText: "09 商库资质双人复核",
+      kind: "pair",
+      focusRoomId: "suppliers_archive",
+      fromAgentId: "agent_reflection",
+      toAgentId: "agent_resource",
+      meetingPoint: { x: 148, y: 382 },
+      meetingNode: "m_j1_d",
+      fromSay: `入库复查供应商支行信息、保单与过夜一致性`,
+      toSay: `已核对收款资质与重复主体提示，随时可交付`,
+      fromAction: "flip_archive",
+      toAction: "flip_archive",
+      carryAfter: "stamp",
+      eventLog: `质检官与计调官在「24家供应商实库」完成资质与合规双人复核`,
+      stepId: 6,
+    },
+    {
       id: "h_reflection_memory",
-      stepCode: "06",
-      badgeText: "06 质检归档",
+      stepCode: "10",
+      badgeText: "10 质检归档上墙",
+      kind: "pair",
+      focusRoomId: "showcase",
       fromAgentId: "agent_reflection",
       toAgentId: "agent_memory",
       meetingPoint: { x: 593, y: 416 },
@@ -651,16 +922,19 @@ export function buildProjectChoreographies(snapshot: StudioLiveSnapshot): Handof
       fromSay:
         reviewScore !== undefined
           ? `五维反思 ${reviewScore} 分，红线校验完毕`
-          : `师生比/预算/闭馆规则巡检就绪`,
-      toSay: `已打包 Word/PPT/Excel 写入长期记忆`,
-      eventLog: `质检官完成合规复核，交由档案官执行多格式打包沉淀`,
+          : `师生比/预算/过夜/闭馆规则巡检就绪`,
+      toSay: `已打包 Word/PPT/Excel/ZIP 写入长期记忆`,
+      fromAction: "wave",
+      toAction: "jump_joy",
+      carryAfter: "stamp",
+      eventLog: `质检官完成合规复核，交由档案官打包并沉淀至长期记忆`,
       stepId: 6,
     },
   ];
 }
 
 export function createInitialAgents(): StudioAgentRuntime[] {
-  return STUDIO_AGENTS.map((def) => {
+  return STUDIO_AGENTS.map((def, idx) => {
     const room = ROOM_BY_ID[def.homeRoomId];
     return {
       ...def,
@@ -669,10 +943,30 @@ export function createInitialAgents(): StudioAgentRuntime[] {
       facing: "down",
       state: "working",
       path: [],
-      walkPhase: Math.random() * Math.PI * 2,
+      walkPhase: idx * 0.85,
       bubbleText: "",
       bubbleTimer: 0,
       taskLabel: def.roleTitle,
+      microAction: "typing",
+      microTimer: 2 + (idx % 3) * 1.1,
+      roamCooldown: 2.2 + idx * 0.9,
+      carriedItem: "none",
+      errand: null,
     };
   });
+}
+
+export function createInitialStudioCat(): StudioCatRuntime {
+  return {
+    x: 560,
+    y: 188,
+    targetX: 612,
+    targetY: 188,
+    facing: "right",
+    mode: "walk",
+    timer: 3.5,
+    walkPhase: 0,
+    bubbleText: "",
+    bubbleTimer: 0,
+  };
 }

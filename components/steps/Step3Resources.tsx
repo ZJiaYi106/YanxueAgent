@@ -886,47 +886,47 @@ export function Step3Resources({
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-neutral-200">
-            <table className="w-full text-xs text-left border-collapse">
+            <table className="w-full min-w-[640px] text-xs text-left border-collapse">
               <thead>
                 <tr className="bg-[#F7F7F5] border-b border-neutral-200 text-neutral-600 font-semibold">
-                  <th className="py-2.5 px-3">类别</th>
-                  <th className="py-2.5 px-3">费用项目明细</th>
-                  <th className="py-2.5 px-3 w-28">单价(元)</th>
-                  <th className="py-2.5 px-3 w-24">数量</th>
-                  <th className="py-2.5 px-3 w-16">单位</th>
-                  <th className="py-2.5 px-3 w-28 text-right">小计(元)</th>
-                  <th className="py-2.5 px-3">状态与说明</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap">类别</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap min-w-[132px]">费用项目明细</th>
+                  <th className="py-2.5 px-2 whitespace-nowrap w-[84px]">单价(元)</th>
+                  <th className="py-2.5 px-2 whitespace-nowrap w-[68px]">数量</th>
+                  <th className="py-2.5 px-2 whitespace-nowrap">单位</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap text-right">小计(元)</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap min-w-[130px]">状态与说明</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
                 {budget.items.map((item) => (
                   <tr key={item.id} className="hover:bg-[#F7F7F5]/60">
-                    <td className="py-2.5 px-3 font-medium text-neutral-700">{item.category}</td>
-                    <td className="py-2.5 px-3 text-neutral-800">{item.name}</td>
-                    <td className="py-2 px-3">
+                    <td className="py-2.5 px-2.5 font-medium text-neutral-700 whitespace-nowrap">{item.category}</td>
+                    <td className="py-2.5 px-2.5 text-neutral-800 leading-snug">{item.name}</td>
+                    <td className="py-2 px-2">
                       <NumericCellInput
                         min={0}
                         value={item.unitPrice}
                         placeholder="待填"
                         onChangeValue={(val) => updateBudgetItem(item.id, { unitPrice: val })}
-                        className="w-24 px-2 py-1 rounded-lg border border-neutral-200 bg-white text-xs font-mono focus:border-neutral-900 focus:outline-none"
+                        className="w-[74px] px-2 py-1 rounded-lg border border-neutral-200 bg-white text-xs font-mono focus:border-neutral-900 focus:outline-none"
                       />
                     </td>
-                    <td className="py-2 px-3">
+                    <td className="py-2 px-2">
                       <NumericCellInput
                         min={0}
                         value={item.quantity}
                         onChangeValue={(val) => updateBudgetItem(item.id, { quantity: val })}
-                        className="w-20 px-2 py-1 rounded-lg border border-neutral-200 bg-white text-xs font-mono focus:border-neutral-900 focus:outline-none"
+                        className="w-[58px] px-2 py-1 rounded-lg border border-neutral-200 bg-white text-xs font-mono focus:border-neutral-900 focus:outline-none"
                       />
                     </td>
-                    <td className="py-2.5 px-3 text-neutral-500">{item.unit}</td>
-                    <td className="py-2.5 px-3 text-right font-mono font-bold text-neutral-900">
+                    <td className="py-2.5 px-2 text-neutral-500 whitespace-nowrap">{item.unit}</td>
+                    <td className="py-2.5 px-2.5 text-right font-mono font-bold text-neutral-900 whitespace-nowrap">
                       {item.subtotal > 0 ? formatCurrency(item.subtotal) : "—"}
                     </td>
-                    <td className="py-2.5 px-3 text-[11px] text-neutral-500">
+                    <td className="py-2.5 px-2.5 text-[11px] text-neutral-500 leading-snug">
                       <span
-                        className={`inline-block px-1.5 py-0.5 rounded text-[10px] mr-1.5 font-medium ${
+                        className={`inline-block px-1.5 py-0.5 rounded text-[10px] mr-1.5 font-medium whitespace-nowrap ${
                           item.unitPrice > 0
                             ? "bg-[#FFF9EE] text-[#C97A16] border border-[#F5D7A4]"
                             : "bg-[#F7F7F5] text-neutral-500"
@@ -939,50 +939,48 @@ export function Step3Resources({
                   </tr>
                 ))}
               </tbody>
-              <tfoot>
-                <tr className="bg-[#F7F7F5]/90 border-t-2 border-neutral-200 font-bold text-neutral-900">
-                  <td colSpan={5} className="py-3 px-3 text-right">
-                    项目总计报价 / 折合人均：
-                  </td>
-                  <td
-                    className={`py-3 px-3 text-right font-mono text-sm ${
-                      budget.total === 0
-                        ? "text-neutral-400"
-                        : isOverBudget
-                        ? "text-red-600"
-                        : "text-foreground"
-                    }`}
-                  >
-                    {budget.total > 0 ? (
-                      <SlidingNumber value={budget.total} prefix="¥" useGrouping />
-                    ) : (
-                      "待填报价"
-                    )}
-                  </td>
-                  <td className="py-3 px-3 text-xs">
-                    {budget.total > 0 ? (
-                      <>
-                        人均{" "}
-                        <strong className="text-foreground">
-                          <SlidingNumber value={budget.perPerson} prefix="¥" suffix="/人" useGrouping />
-                        </strong>
-                        {budget.userBudgetPerPerson > 0 && (
-                          <span className="font-normal text-neutral-500">
-                            （目标人均 {formatCurrency(budget.userBudgetPerPerson)}）
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      <span className="font-normal text-neutral-500">
-                        {budget.userBudgetPerPerson > 0
-                          ? `目标人均 ${formatCurrency(budget.userBudgetPerPerson)}（填入单价后自动核算）`
-                          : "填入单价后自动核算合计与人均"}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              </tfoot>
             </table>
+          </div>
+
+          {/* 固定可视预算总计汇总条（不随表格横向滚动隐藏，展开侧栏时总计与人均始终一目了然） */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl bg-[#F7F7F5] border border-neutral-200 text-xs">
+            <span className="font-bold text-neutral-700">项目总计报价 / 折合人均</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className={`font-mono font-extrabold text-base ${
+                  budget.total === 0
+                    ? "text-neutral-400"
+                    : isOverBudget
+                    ? "text-red-600"
+                    : "text-foreground"
+                }`}
+              >
+                {budget.total > 0 ? (
+                  <SlidingNumber value={budget.total} prefix="¥" useGrouping />
+                ) : (
+                  "待填报价"
+                )}
+              </span>
+              {budget.total > 0 ? (
+                <span className="text-xs text-neutral-700">
+                  人均{" "}
+                  <strong className="text-foreground">
+                    <SlidingNumber value={budget.perPerson} prefix="¥" suffix="/人" useGrouping />
+                  </strong>
+                  {budget.userBudgetPerPerson > 0 && (
+                    <span className="text-neutral-500 ml-1">
+                      （目标人均 {formatCurrency(budget.userBudgetPerPerson)}）
+                    </span>
+                  )}
+                </span>
+              ) : (
+                <span className="text-neutral-500">
+                  {budget.userBudgetPerPerson > 0
+                    ? `目标人均 ${formatCurrency(budget.userBudgetPerPerson)}（填入单价后自动核算）`
+                    : "填入单价后自动核算合计与人均"}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       )}

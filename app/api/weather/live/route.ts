@@ -17,16 +17,19 @@ export async function POST(req: NextRequest) {
     city?: string;
     dateFrom?: string;
     dateTo?: string;
+    regionHint?: string;
     settings?: Partial<AppSettings>;
   };
 
   const city = (body.city || "").trim();
   const dateFrom = (body.dateFrom || "").trim() || new Date().toISOString().slice(0, 10);
   const dateTo = (body.dateTo || "").trim() || undefined;
+  const regionHint = (body.regionHint || "").trim() || undefined;
 
   const connectorCfg: ConnectorRuntimeConfig = {
     qweatherApiHost: body.settings?.qweatherApiHost,
     qweatherApiKey: body.settings?.qweatherApiKey,
+    amapApiKey: body.settings?.amapApiKey,
   };
 
   const resolved = resolveQWeatherConfig(connectorCfg);
@@ -39,7 +42,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const weather = await getWeatherConnector(connectorCfg).getWeather(city, dateFrom, dateTo);
+    const weather = await getWeatherConnector(connectorCfg).getWeather(
+      city,
+      dateFrom,
+      dateTo,
+      regionHint
+    );
     return NextResponse.json({
       configured: true,
       weather,

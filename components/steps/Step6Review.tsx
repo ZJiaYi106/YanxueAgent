@@ -378,7 +378,7 @@ export function Step6Review({
                   </div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <button
                   disabled={!hasProposal || Boolean(exportingFormat)}
                   onClick={() => onExportFile("proposal_docx")}
@@ -469,7 +469,7 @@ export function Step6Review({
                   </div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <button
                   disabled={!hasStudentHandbook || Boolean(exportingFormat)}
                   onClick={() => onExportFile("handbook_student_docx")}
@@ -541,7 +541,7 @@ export function Step6Review({
                   </div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <button
                   disabled={!hasTeacherHandbook || Boolean(exportingFormat)}
                   onClick={() => onExportFile("handbook_teacher_docx")}

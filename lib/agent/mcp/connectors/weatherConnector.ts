@@ -4,6 +4,12 @@ import {
   WeatherConnector,
   WeatherInfo,
 } from "./types";
+import {
+  extractChineseCityName,
+  getMapConnector,
+  isAmapConfigured,
+  splitMultiVenues,
+} from "./mapConnector";
 
 interface CacheEntry<T> {
   value: T;
@@ -224,43 +230,110 @@ export class QWeatherConnector implements WeatherConnector {
     return cfg;
   }
 
-  private async lookupCity(city: string, cfg: ResolvedQWeatherConfig): Promise<{ id: string; name: string; adm1: string }> {
-    const cleanCity = city.replace(/营地|研学基地|基地|景区$/g, "").trim() || city.trim();
-    const cacheKey = `${cfg.geoHost}::${cleanCity}`;
+  private async queryQWeatherChinaGeo(
+    location: string,
+    cfg: ResolvedQWeatherConfig,
+    adm?: string
+  ): Promise<{ id: string; name: string; adm1: string } | null> {
+    const clean = location.trim();
+    if (!clean) return null;
+    const geoPath = cfg.isDedicatedHost ? "/geo/v2/city/lookup" : "/v2/city/lookup";
+    const admParam = adm ? `&adm=${encodeURIComponent(adm.replace(/[市省]$/, ""))}` : "";
+    const url = `${cfg.geoHost}${geoPath}?location=${encodeURIComponent(clean)}${admParam}&range=cn&number=5&lang=zh`;
+    try {
+      const data = await fetchJsonWithTimeout<{
+        code?: string;
+        location?: Array<{ id: string; name: string; adm1: string; adm2?: string; country?: string }>;
+      }>(url, { "X-QW-Api-Key": cfg.apiKey, Accept: "application/json" });
+      if (data.code !== "200" || !data.location?.length) return null;
+      // 双保险：严格只接受中国境内城市，彻底杜绝模糊匹配到海外（如新泽西州·汤姆斯河）！
+      const cnHits = data.location.filter((loc) => !loc.country || loc.country === "中国" || loc.country === "China");
+      if (cnHits.length === 0) return null;
+      const first = cnHits[0];
+      return { id: first.id, name: first.name, adm1: first.adm1 };
+    } catch {
+      return null;
+    }
+  }
+
+  private async lookupCity(
+    city: string,
+    cfg: ResolvedQWeatherConfig,
+    regionHint?: string
+  ): Promise<{ id: string; name: string; adm1: string }> {
+    const cacheKey = `${cfg.geoHost}::${city.trim()}::${(regionHint || "").trim()}`;
     const cached = geoCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.value;
     }
 
-    const geoPath = cfg.isDedicatedHost ? "/geo/v2/city/lookup" : "/v2/city/lookup";
-    const url = `${cfg.geoHost}${geoPath}?location=${encodeURIComponent(cleanCity)}&number=3&lang=zh`;
-    const data = await fetchJsonWithTimeout<{
-      code?: string;
-      location?: Array<{ id: string; name: string; adm1: string }>;
-    }>(url, { "X-QW-Api-Key": cfg.apiKey, Accept: "application/json" });
+    const venues = splitMultiVenues(city);
+    const primaryRaw = (venues[0] || city).trim();
+    const explicitDestCity = extractChineseCityName(city);
+    const hintCity = extractChineseCityName(regionHint || "");
+    const strippedPrimary = primaryRaw
+      .replace(/(?:国家)?(?:海洋|自然|历史|科技|民俗|艺术)?(?:博物馆|博物院|科技馆|海洋馆|展览馆|纪念馆|文化区|风景区|旅游区|度假村|研学基地|活动营地|营地|基地|景区|公园|乐园|生态园)$/g, "")
+      .trim();
 
-    if (data.code !== "200" || !data.location?.length) {
-      throw new Error(`和风天气城市检索失败（code=${data.code || "unknown"}，查询词：${cleanCity}）`);
+    let hit: { id: string; name: string; adm1: string } | null = null;
+
+    // 1) 若目的地已明确包含中国城市/省名（如 "西安市" / "天津滨海新区"），优先用该城市名精准查询
+    if (explicitDestCity) {
+      hit = await this.queryQWeatherChinaGeo(explicitDestCity, cfg);
     }
 
-    const hit = {
-      id: data.location[0].id,
-      name: data.location[0].name,
-      adm1: data.location[0].adm1,
-    };
+    // 2) 若高德地图已配置且目的地是具体场馆/景点名（如 "国家海洋博物馆、长芦汉盐文化区"），先用高德 POI 解析真实所属城市/区县！
+    if (!hit && isAmapConfigured(this.runtimeConfig)) {
+      try {
+        const amapLoc = await getMapConnector(this.runtimeConfig).resolveLocation(
+          primaryRaw,
+          explicitDestCity || hintCity || undefined
+        );
+        const amapCity = amapLoc.city?.replace(/市$/, "") || "";
+        const amapDistrict = amapLoc.district?.replace(/[区县市]$/, "") || "";
+        if (amapDistrict && amapCity) {
+          hit = await this.queryQWeatherChinaGeo(amapDistrict, cfg, amapCity);
+        }
+        if (!hit && amapCity) {
+          hit = await this.queryQWeatherChinaGeo(amapCity, cfg);
+        }
+      } catch {
+        // 高德解析失败时平滑走下方中文城市候选链
+      }
+    }
+
+    // 3) 若目的地本身是简洁中国地名（长度 <= 8 且无明显场馆后缀），限定 range=cn 查询
+    if (!hit && strippedPrimary && strippedPrimary.length >= 2 && strippedPrimary.length <= 8 && !/(博物馆|博物院|科技馆|海洋|文化|景区|基地|营地)/.test(strippedPrimary)) {
+      hit = await this.queryQWeatherChinaGeo(strippedPrimary, cfg, hintCity || undefined);
+    }
+
+    // 4) 兜底使用出发地/学校所在城市提示（例如出发地 "天津南开区" → "天津"）
+    if (!hit && hintCity) {
+      hit = await this.queryQWeatherChinaGeo(hintCity, cfg);
+    }
+
+    // 5) 最后尝试原文首词（依然强限 range=cn）
+    if (!hit && primaryRaw) {
+      hit = await this.queryQWeatherChinaGeo(primaryRaw, cfg);
+    }
+
+    if (!hit) {
+      throw new Error(`和风天气中国城市检索失败（查询词：${primaryRaw}${hintCity ? `，参考城市：${hintCity}` : ""}）`);
+    }
+
     geoCache.set(cacheKey, { value: hit, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return hit;
   }
 
-  async getWeather(city: string, dateFrom: string, dateTo?: string): Promise<WeatherInfo> {
+  async getWeather(city: string, dateFrom: string, dateTo?: string, regionHint?: string): Promise<WeatherInfo> {
     const cfg = this.getResolved();
-    const cacheKey = `${cfg.weatherHost}::${city}::${dateFrom}::${dateTo || ""}`;
+    const cacheKey = `${cfg.weatherHost}::${city}::${dateFrom}::${dateTo || ""}::${regionHint || ""}`;
     const cached = weatherCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.value;
     }
 
-    const loc = await this.lookupCity(city, cfg);
+    const loc = await this.lookupCity(city, cfg, regionHint);
     const headers = { "X-QW-Api-Key": cfg.apiKey, Accept: "application/json" };
 
     const [forecastResp, warningResp, holidayInfo] = await Promise.all([

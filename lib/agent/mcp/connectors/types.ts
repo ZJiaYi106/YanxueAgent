@@ -67,7 +67,7 @@ export interface WeatherInfo {
 }
 
 export interface WeatherConnector {
-  getWeather(city: string, dateFrom: string, dateTo?: string): Promise<WeatherInfo>;
+  getWeather(city: string, dateFrom: string, dateTo?: string, regionHint?: string): Promise<WeatherInfo>;
 }
 
 export interface TravelEstimate {

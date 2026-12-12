@@ -836,30 +836,60 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
                   </label>
                 </div>
                 <div className="flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <select
-                      value={watched.courseTheme || ""}
-                      onChange={(e) => syncField("courseTheme", e.target.value)}
-                      className={`${fieldInputBase} ${
-                        isMissingHighlight("courseTheme") ? "border-amber-300 bg-amber-50/35" : "border-input"
-                      }`}
-                    >
-                      <option value="">请选择课程主线...</option>
-                      {COURSE_THEMES.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {watched.courseTheme === "其它" && (
-                    <input
-                      value={watched.customTheme || ""}
-                      onChange={(e) => syncField("customTheme", e.target.value)}
-                      placeholder="自定义主题"
-                      className="w-28 min-w-0 h-10 px-3 rounded-xl border border-input text-xs bg-[#FDFCFA] focus:bg-white"
-                    />
-                  )}
+                  {(() => {
+                    const isCustomFreeTextTheme = Boolean(
+                      watched.courseTheme && !COURSE_THEMES.includes(watched.courseTheme)
+                    );
+                    const selectValue = isCustomFreeTextTheme ? "其它" : watched.courseTheme || "";
+                    const showCustomInput = watched.courseTheme === "其它" || isCustomFreeTextTheme;
+                    const customInputValue = isCustomFreeTextTheme
+                      ? watched.courseTheme || ""
+                      : watched.customTheme || "";
+                    return (
+                      <>
+                        <div className={`relative min-w-0 ${showCustomInput ? "w-28 shrink-0" : "flex-1"}`}>
+                          <select
+                            value={selectValue}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              if (next === "其它") {
+                                syncField("courseTheme", "其它");
+                                if (isCustomFreeTextTheme && watched.courseTheme) {
+                                  syncField("customTheme", watched.courseTheme);
+                                }
+                              } else {
+                                syncField("courseTheme", next);
+                              }
+                            }}
+                            className={`${fieldInputBase} ${
+                              isMissingHighlight("courseTheme") ? "border-amber-300 bg-amber-50/35" : "border-input"
+                            }`}
+                          >
+                            <option value="">请选择课程主线...</option>
+                            {COURSE_THEMES.map((t) => (
+                              <option key={t} value={t}>
+                                {t}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {showCustomInput && (
+                          <input
+                            value={customInputValue}
+                            onChange={(e) => {
+                              const nextText = e.target.value;
+                              if (isCustomFreeTextTheme) {
+                                syncField("courseTheme", "其它");
+                              }
+                              syncField("customTheme", nextText);
+                            }}
+                            placeholder="填写自定义课程主题"
+                            className="flex-1 min-w-0 h-10 px-3 rounded-xl border border-input text-xs bg-[#FDFCFA] focus:bg-white focus:outline-none focus:border-ring"
+                          />
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 {errors.courseTheme && (
                   <p className="step1-field-error text-[11px] text-rose-500 mt-1">{errors.courseTheme.message}</p>

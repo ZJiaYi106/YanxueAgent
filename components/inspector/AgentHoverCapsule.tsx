@@ -21,11 +21,13 @@ interface AgentHoverCapsuleProps {
   isBusy?: boolean;
   busyLabel?: string | null;
   activeJobs?: number;
+  onOpenInspector?: () => void;
 }
 
 export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({
   isBusy = false,
   activeJobs = 0,
+  onOpenInspector,
 }: AgentHoverCapsuleProps) {
   const isLiveActive = isBusy || activeJobs > 0;
   const currentStep = useProjectStore((s) => s.getCurrentProject().currentStep);
@@ -127,11 +129,19 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({
 
   return (
     <div className="relative select-none z-40">
-      {/* ==================== 1. 液态玻璃灵动状态胶囊（固定指示槽宽度，忙态切换 0px 抖动不挤压左栏） ==================== */}
-      <div
+      {/* ==================== 1. 液态玻璃灵动状态胶囊（悬停预览架构图，点击打开完整 5 栏 Agent 透视面板） ==================== */}
+      <button
+        type="button"
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        className={`lg-surface flex items-center gap-1.5 h-8 px-2.5 rounded-full border text-xs tabular-nums cursor-default transition-all duration-200 ${
+        onClick={() => {
+          setHovered(false);
+          onOpenInspector?.();
+        }}
+        title="悬停预览 Agent 架构，点击打开完整 5 栏透视面板（Planner / Reasoning / Tool / Memory / Reflection）"
+        className={`lg-surface flex items-center gap-1.5 h-8 px-2.5 rounded-full border text-xs tabular-nums transition-all duration-200 ${
+          onOpenInspector ? "cursor-pointer" : "cursor-default"
+        } ${
           hovered
             ? "border-[rgba(var(--lg-accent-rgb),0.45)] scale-[1.015]"
             : "border-white/80"
@@ -183,7 +193,7 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({
         <span className="px-2 py-0.5 rounded-full bg-white text-[#52524E] font-semibold text-[10px] border border-[#E5E3DD]">
           Agent架构
         </span>
-      </div>
+      </button>
 
       {/* ==================== 2. 液态玻璃架构可视化悬浮窗 ==================== */}
       <div
@@ -443,7 +453,7 @@ export const AgentHoverCapsule = React.memo(function AgentHoverCapsule({
                   全流程架构协同度 {stats.progressPct}%
                 </div>
                 <div className="text-[10px] text-[#78716C]">
-                  已完成 {stats.completedSteps}/6 个主干阶段 · 累计调用工具 {stats.toolCalls} 次
+                  已完成 {stats.completedSteps}/6 个主干阶段 · 累计调用工具 {stats.toolCalls} 次{onOpenInspector ? " · 点击胶囊打开详情" : ""}
                 </div>
               </div>
             </div>

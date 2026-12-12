@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useRef } from "react";
 import { Check, CheckCircle2, Code2, FileOutput, ImageIcon, Loader2, Sparkles } from "lucide-react";
 import { WorkBuddyDispatchJob } from "@/types/workbuddy";
 import { PaperShaderCanvas } from "@/components/ui/paper-shader-canvas";
@@ -171,7 +171,23 @@ export function WorkBuddyGenerationProgressCard({
   description?: string;
 }) {
   const progress = extractWorkBuddyImageProgress(job);
-  const pipeline = extractPipelineSnapshot(job, progress);
+  const rawPipeline = extractPipelineSnapshot(job, progress);
+  // 保证阶段索引在同一任务内单调不回退（避免脚本自检重试时进度条从 3/4 倒跳回 2/4）
+  const maxStageRef = useRef<{ jobId: string | null; maxIdx: number }>({
+    jobId: null,
+    maxIdx: 0,
+  });
+  const curJobId = job?.id || null;
+  if (maxStageRef.current.jobId !== curJobId) {
+    maxStageRef.current = { jobId: curJobId, maxIdx: rawPipeline.stageIndex };
+  } else if (rawPipeline.stageIndex > maxStageRef.current.maxIdx) {
+    maxStageRef.current.maxIdx = rawPipeline.stageIndex;
+  }
+  const effectiveStageIndex = maxStageRef.current.maxIdx;
+  const pipeline =
+    effectiveStageIndex === rawPipeline.stageIndex
+      ? rawPipeline
+      : { ...rawPipeline, stageIndex: effectiveStageIndex };
   const imgPercent = progress ? Math.max(2, Math.round((progress.completed / progress.total) * 100)) : 0;
   const active =
     dispatching ||
@@ -205,8 +221,8 @@ export function WorkBuddyGenerationProgressCard({
         <p className="text-xs text-[#52524E] leading-relaxed">{description}</p>
       </div>
 
-      {/* 4 阶段实时管线进度指示条（清晰表达配图完成后当前究竟在做什么） */}
-      <div className="mt-5 w-full max-w-xl grid grid-cols-4 gap-1.5">
+      {/* 4 阶段实时管线进度指示条（窄屏 2×2、宽屏 4 列，完整展示 4 字阶段名不截断成“高. 01”） */}
+      <div className="mt-5 w-full max-w-xl grid grid-cols-2 sm:grid-cols-4 gap-2">
         {PIPELINE_STEPS.map((st, idx) => {
           const isDone = idx < pipeline.stageIndex;
           const isCurrent = idx === pipeline.stageIndex && active;
@@ -214,7 +230,7 @@ export function WorkBuddyGenerationProgressCard({
           return (
             <div
               key={st.id}
-              className={`rounded-xl px-2.5 py-2 border text-left transition-all duration-300 ${
+              className={`rounded-xl px-2.5 py-2 border text-left transition-all duration-300 min-w-0 ${
                 isDone
                   ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]"
                   : isCurrent
@@ -223,7 +239,7 @@ export function WorkBuddyGenerationProgressCard({
               }`}
             >
               <div className="flex items-center justify-between gap-1">
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold truncate">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold whitespace-nowrap">
                   {isDone ? (
                     <Check className="w-3 h-3 text-[#10B981] shrink-0" />
                   ) : isCurrent ? (
@@ -231,9 +247,9 @@ export function WorkBuddyGenerationProgressCard({
                   ) : (
                     <StepIcon className="w-3 h-3 opacity-60 shrink-0" />
                   )}
-                  <span className="truncate">{st.label}</span>
+                  <span>{st.label}</span>
                 </span>
-                <span className="text-[9.5px] font-mono opacity-75 shrink-0">0{idx + 1}</span>
+                <span className="text-[9.5px] font-mono opacity-65 shrink-0">0{idx + 1}</span>
               </div>
               <div className="mt-0.5 text-[10px] truncate opacity-85">
                 {st.id === "images" && progress

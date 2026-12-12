@@ -530,7 +530,8 @@ export function recommendReferenceDocs(
   const wantsPptx = Boolean(opts.preferredFormats?.includes("pptx"));
 
   const scored = documents.map((doc) => {
-    let score = 0;
+    let baseScore = 0;
+    let relevanceScore = 0;
     const isHb = isHandbookDoc(doc);
     const hay = [
       doc.title,
@@ -546,48 +547,62 @@ export function recommendReferenceDocs(
       .toLowerCase();
 
     if (opts.target === "handbook") {
-      if (isHb) score += 100;
-      else score -= 40;
+      if (isHb) baseScore += 100;
+      else baseScore -= 40;
       // 优先多页印刷交付版（避开双面拼版作为首选）
-      if (doc.filename.includes("拼版")) score -= 25;
-      if (doc.filename.includes("动线与打勾区") || doc.filename.includes("印刷交付版")) score += 22;
-      if (doc.filename.includes("书写加强版")) score += 16;
-      if (doc.pageCount >= 12) score += 10;
+      if (doc.filename.includes("拼版")) baseScore -= 25;
+      if (doc.filename.includes("动线与打勾区") || doc.filename.includes("印刷交付版")) baseScore += 22;
+      if (doc.filename.includes("书写加强版")) baseScore += 16;
+      if (doc.pageCount >= 12) baseScore += 10;
     } else {
-      if (!isHb) score += 80;
-      else score -= 35;
-      if (doc.format === "PPTX") score += wantsPptx ? 28 : 16;
-      if (doc.format === "PDF" && doc.pageCount >= 10) score += 12;
-      if (doc.format === "DOCX") score += 10;
-      if (/竞标|实景重制|行走的课堂|活动方案|研学方案/.test(doc.filename)) score += 14;
+      if (!isHb) baseScore += 80;
+      else baseScore -= 35;
+      if (doc.format === "PPTX") baseScore += wantsPptx ? 28 : 16;
+      if (doc.format === "PDF" && doc.pageCount >= 10) baseScore += 12;
+      if (doc.format === "DOCX") baseScore += 10;
+      if (/竞标|实景重制|行走的课堂|活动方案|研学方案/.test(doc.filename)) baseScore += 14;
     }
 
     if (dest) {
       const destTokens = dest
-        .replace(/市|省|自治区|新区/g, "")
+        .replace(/市|省|自治区|新区|文化区|景区|风景区|基地|营地/g, "")
         .split(/[\s,，、/→-]+/)
         .filter((t) => t.length >= 2);
       for (const tok of destTokens) {
-        if ((doc.region || "").toLowerCase().includes(tok)) score += 26;
-        else if (hay.includes(tok)) score += 14;
+        if ((doc.region || "").toLowerCase().includes(tok)) relevanceScore += 28;
+        else if (hay.includes(tok)) relevanceScore += 16;
       }
+    }
+
+    const isRedThemeProject = /红色|爱国|延安|井冈山|西柏坡|党史|革命|长征/.test(`${theme} ${dest}`);
+    const isRedDoc = /红色|延安|井冈山|狼牙山|西柏坡|韶山|长征|党建/.test(`${doc.title} ${doc.category} ${doc.filename}`);
+    if (isRedDoc && !isRedThemeProject && theme) {
+      // 非红色主题项目严禁自动强推红色研学样板
+      relevanceScore -= 35;
     }
 
     if (theme) {
       const themeMap: Record<string, string[]> = {
         红色教育: ["红色", "延安", "井冈山", "狼牙山", "西柏坡", "韶山", "爱国"],
-        科技创新: ["科技", "滨海科技馆", "雄安", "无人机", "未来"],
-        传统文化: ["红楼梦", "古建", "天坛", "文化", "非遗", "芦苇", "文脉"],
-        自然生态: ["白洋淀", "农庄", "生态", "自然"],
-        劳动教育: ["农庄", "劳动", "实践", "工艺"],
+        科技创新: ["科技", "滨海科技馆", "雄安", "无人机", "未来", "海洋", "科学"],
+        传统文化: ["红楼梦", "古建", "天坛", "文化", "非遗", "芦苇", "文脉", "制盐", "古法"],
+        自然生态: ["白洋淀", "农庄", "生态", "自然", "海洋", "湿地"],
+        劳动教育: ["农庄", "劳动", "实践", "工艺", "制盐"],
         国防教育: ["军训", "国防", "砺志", "励志"],
       };
-      const kws = [theme, ...(themeMap[opts.courseTheme || ""] || [])];
+      // 同时对自由主题文本做分词匹配（如「海洋科学探索与古法制盐实践」→ 海洋/科学/探索/古法/制盐/实践）
+      const freeTokens = (
+        theme.match(/海洋|科学|科技|非遗|古法|制盐|文化|历史|自然|生态|劳动|实践|红色|国防|地质|航空|艺术|博物馆/g) || []
+      );
+      const kws = Array.from(new Set([theme, ...(themeMap[opts.courseTheme || ""] || []), ...freeTokens]));
+      let themeHits = 0;
       for (const kw of kws) {
-        if (kw && hay.includes(kw.toLowerCase())) {
-          score += 18;
-          break;
+        if (kw && kw.length >= 2 && hay.includes(kw.toLowerCase())) {
+          themeHits += 1;
         }
+      }
+      if (themeHits > 0) {
+        relevanceScore += Math.min(36, themeHits * 16);
       }
     }
 
@@ -595,14 +610,23 @@ export function recommendReferenceDocs(
       const m = doc.days.match(/(\d+)/);
       if (m) {
         const diff = Math.abs(parseInt(m[1], 10) - opts.days);
-        if (diff === 0) score += 12;
-        else if (diff === 1) score += 6;
+        if (diff === 0) baseScore += 12;
+        else if (diff === 1) baseScore += 6;
       }
     }
 
-    return { doc, score };
+    return { doc, score: baseScore + relevanceScore, relevanceScore };
   });
 
   scored.sort((a, b) => b.score - a.score);
+  // 方案类样板若存在明确主题/目的地，优先只自动勾选相关性 > 0 的文档；若完全无相关性则最多保留 1 份非错题通用结构参考（不硬勾选 2 份无关红色模板）
+  if (opts.target === "proposal" && (dest || theme)) {
+    const relevant = scored.filter((s) => s.relevanceScore > 0);
+    if (relevant.length > 0) {
+      return relevant.slice(0, limit).map((s) => s.doc);
+    }
+    const neutral = scored.filter((s) => s.relevanceScore >= 0);
+    return neutral.slice(0, 1).map((s) => s.doc);
+  }
   return scored.slice(0, limit).map((s) => s.doc);
 }

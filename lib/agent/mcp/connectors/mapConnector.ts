@@ -9,11 +9,50 @@ interface AmapGeoResult {
   location: string; // "lng,lat"
   formattedAddress: string;
   city: string;
+  district?: string;
   citycode: string;
 }
 
 const geocodeCache = new Map<string, CacheEntry<AmapGeoResult>>();
 const routeCache = new Map<string, CacheEntry<TravelEstimate>>();
+
+const CHINA_MUNICIPALITIES = ["北京", "天津", "上海", "重庆"];
+const CHINA_PROVINCE_PREFIXES = [
+  "河北", "山西", "辽宁", "吉林", "黑龙江", "江苏", "浙江", "安徽", "福建", "江西",
+  "山东", "河南", "湖北", "湖南", "广东", "海南", "四川", "贵州", "云南", "陕西",
+  "甘肃", "青海", "台湾", "内蒙古", "广西", "西藏", "宁夏", "新疆", "香港", "澳门",
+];
+
+/** 从自由地名串中拆分出首条有效场馆/地址（如 "国家海洋博物馆、长芦汉盐文化区" → "国家海洋博物馆"） */
+export function splitMultiVenues(raw: string): string[] {
+  return (raw || "")
+    .split(/[、，,+&/；;]+|\s+(?:和|与|及)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** 从地名或出发地中提取明确的中国城市名（如 "天津南开区" → "天津市"，"西安市雁塔区" → "西安市"） */
+export function extractChineseCityName(text: string): string {
+  const s = (text || "").trim();
+  if (!s) return "";
+  for (const m of CHINA_MUNICIPALITIES) {
+    if (s.includes(m)) return `${m}市`;
+  }
+  const cityMatch = s.match(/([\u4e00-\u9fa5]{2,6}市)/);
+  if (cityMatch) return cityMatch[1];
+  const prefMatch = s.match(/([\u4e00-\u9fa5]{2,5}(?:州|盟|地区))/);
+  if (prefMatch) return prefMatch[1];
+  for (const p of CHINA_PROVINCE_PREFIXES) {
+    if (s.includes(p)) return p;
+  }
+  return "";
+}
+
+function looksLikePoiName(text: string): boolean {
+  return /(博物馆|博物院|科技馆|海洋馆|展览馆|纪念馆|美术馆|文化区|景区|风景区|公园|乐园|度假村|基地|营地|小学|中学|学校|大学|学院|古城|故居|遗址|中心|广场|湿地|农场|生态园|盐场|动物园|植物园|书院)/.test(
+    text
+  );
+}
 
 export interface ResolvedAmapConfig {
   configured: boolean;
@@ -85,14 +124,82 @@ export class AmapConnector implements MapConnector {
     return cfg.apiKey;
   }
 
-  private async geocode(address: string, apiKey: string): Promise<AmapGeoResult> {
-    const clean = address.trim();
-    const cached = geocodeCache.get(clean);
+  private async searchPoi(
+    keywords: string,
+    apiKey: string,
+    cityHint?: string,
+    citylimit = false
+  ): Promise<AmapGeoResult | null> {
+    const cityParam = cityHint ? `&city=${encodeURIComponent(cityHint)}&citylimit=${citylimit ? "true" : "false"}` : "";
+    const url = `https://restapi.amap.com/v3/place/text?keywords=${encodeURIComponent(keywords)}${cityParam}&offset=3&page=1&extensions=base&key=${encodeURIComponent(apiKey)}`;
+    try {
+      const data = await fetchAmapJson<{
+        status?: string;
+        pois?: Array<{
+          name?: string;
+          location?: string;
+          address?: string | string[];
+          pname?: string;
+          cityname?: string;
+          adname?: string;
+          citycode?: string;
+        }>;
+      }>(url);
+      const first = data.status === "1" ? data.pois?.[0] : undefined;
+      if (!first?.location) return null;
+      const cityStr = first.cityname || first.pname || cityHint || keywords;
+      const district = typeof first.adname === "string" ? first.adname : "";
+      const addrStr = typeof first.address === "string" ? first.address : "";
+      const formattedAddress = [first.pname, first.cityname !== first.pname ? first.cityname : "", district, first.name || addrStr]
+        .filter(Boolean)
+        .join("");
+      return {
+        location: first.location,
+        formattedAddress: formattedAddress || first.name || keywords,
+        city: cityStr,
+        district,
+        citycode: first.citycode || "",
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async resolveLocation(address: string, cityHint?: string): Promise<AmapGeoResult> {
+    const apiKey = this.getApiKey();
+    return this.geocode(address, apiKey, cityHint);
+  }
+
+  private async geocode(address: string, apiKey: string, cityHint?: string): Promise<AmapGeoResult> {
+    const venues = splitMultiVenues(address);
+    const clean = (venues[0] || address).trim();
+    const explicitCity = extractChineseCityName(clean);
+    const effectiveCityHint = explicitCity || extractChineseCityName(cityHint || "") || (cityHint || "").trim();
+    const cacheKey = `${clean}::${effectiveCityHint}`;
+    const cached = geocodeCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.value;
     }
 
-    const url = `https://restapi.amap.com/v3/geocode/geo?address=${encodeURIComponent(clean)}&key=${encodeURIComponent(apiKey)}`;
+    // 1) 场馆/景区/学校/基地等 POI 优先走高德 POI 搜索（/v3/place/text），彻底杜绝 /geocode/geo 把“长芦”错配成“浙江衢州开化县长芦”！
+    if (looksLikePoiName(clean)) {
+      if (effectiveCityHint) {
+        const scopedPoi = await this.searchPoi(clean, apiKey, effectiveCityHint, true);
+        if (scopedPoi) {
+          geocodeCache.set(cacheKey, { value: scopedPoi, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+          return scopedPoi;
+        }
+      }
+      const nationwidePoi = await this.searchPoi(clean, apiKey, effectiveCityHint || undefined, false);
+      if (nationwidePoi) {
+        geocodeCache.set(cacheKey, { value: nationwidePoi, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+        return nationwidePoi;
+      }
+    }
+
+    // 2) 标准行政地址走高德地理编码，并附带 city 范围约束
+    const cityQuery = effectiveCityHint ? `&city=${encodeURIComponent(effectiveCityHint)}` : "";
+    const url = `https://restapi.amap.com/v3/geocode/geo?address=${encodeURIComponent(clean)}${cityQuery}&key=${encodeURIComponent(apiKey)}`;
     const data = await fetchAmapJson<{
       status?: string;
       info?: string;
@@ -101,28 +208,38 @@ export class AmapConnector implements MapConnector {
         location?: string;
         formatted_address?: string;
         city?: string | string[];
+        district?: string | string[];
         province?: string;
         citycode?: string;
       }>;
     }>(url);
 
-    if (data.status !== "1" || !data.geocodes?.length || !data.geocodes[0].location) {
-      throw new Error(`高德地理编码失败（${data.info || "未找到地点"}，infocode=${data.infocode || "-"}，地址：${clean}）`);
+    if (data.status === "1" && data.geocodes?.length && data.geocodes[0].location) {
+      const first = data.geocodes[0];
+      const cityStr =
+        typeof first.city === "string" && first.city
+          ? first.city
+          : first.province || clean;
+      const district = typeof first.district === "string" ? first.district : "";
+      const hit: AmapGeoResult = {
+        location: first.location!,
+        formattedAddress: first.formatted_address || clean,
+        city: cityStr,
+        district,
+        citycode: first.citycode || "",
+      };
+      geocodeCache.set(cacheKey, { value: hit, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+      return hit;
     }
 
-    const first = data.geocodes[0];
-    const cityStr =
-      typeof first.city === "string" && first.city
-        ? first.city
-        : first.province || clean;
-    const hit: AmapGeoResult = {
-      location: first.location!,
-      formattedAddress: first.formatted_address || clean,
-      city: cityStr,
-      citycode: first.citycode || "",
-    };
-    geocodeCache.set(clean, { value: hit, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
-    return hit;
+    // 3) 地理编码无结果时再兜底查 POI
+    const fallbackPoi = await this.searchPoi(clean, apiKey, effectiveCityHint || undefined, false);
+    if (fallbackPoi) {
+      geocodeCache.set(cacheKey, { value: fallbackPoi, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+      return fallbackPoi;
+    }
+
+    throw new Error(`高德地理编码失败（${data.info || "未找到地点"}，infocode=${data.infocode || "-"}，地址：${clean}）`);
   }
 
   async estimateTravelTime(
@@ -137,10 +254,10 @@ export class AmapConnector implements MapConnector {
       return cached.value;
     }
 
-    const [originGeo, destGeo] = await Promise.all([
-      this.geocode(from, apiKey),
-      this.geocode(to, apiKey),
-    ]);
+    const originGeo = await this.geocode(from, apiKey);
+    const destExplicitCity = extractChineseCityName(to);
+    // 若目的地未明写其他城市名，默认先在出发地所在城市检索 POI，若本城无命中会自动全国检索
+    const destGeo = await this.geocode(to, apiKey, destExplicitCity || originGeo.city);
 
     let estimate: TravelEstimate;
 

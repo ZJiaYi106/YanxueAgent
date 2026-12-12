@@ -233,9 +233,13 @@ function drawWeatherFace(
   const tempVal = isNight
     ? activeDay?.tempMin ?? fallbackTemps.min
     : activeDay?.tempMax ?? fallbackTemps.max;
-  const conditionText = isNight
+  const rawCondition = isNight
     ? activeDay?.textNight || weather.weatherSummary || "夜间预报"
     : activeDay?.textDay || weather.weatherSummary || "白昼预报";
+  const conditionText =
+    !weather.forecastAvailable && !activeDay
+      ? "超出7日预报期"
+      : rawCondition;
   const dateStr = activeDay?.date || weather.dateFrom || "";
   const windStr = activeDay?.windScaleDay ? `${activeDay.windScaleDay}级风` : "";
   const precipStr = activeDay?.precip && Number(activeDay.precip) > 0 ? `降水 ${activeDay.precip}mm` : "";
@@ -336,8 +340,11 @@ function drawWeatherFace(
     ctx.fill();
     ctx.fillStyle = isNight ? "#e2e8f0" : "#334155";
     ctx.font = `600 11.5px ${fontStack}`;
+    const pillSummary = !weather.forecastAvailable
+      ? "远期团期 · 出发前 7 天内自动同步实况预报"
+      : (weather.weatherSummary || weather.tempRange || "已接入和风天气实时预报").slice(0, 24);
     ctx.fillText(
-      (weather.weatherSummary || weather.tempRange || "已接入和风天气实时预报").slice(0, 32),
+      pillSummary,
       ox + padX + 12,
       pillY + 26
     );
@@ -719,6 +726,12 @@ export function LiquidWeatherCard({
           )}
         </div>
       </div>
+
+      {!weather.forecastAvailable && weather.weatherSummary && (
+        <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-3 py-2 text-[11px] text-amber-800 leading-relaxed">
+          {weather.weatherSummary}
+        </div>
+      )}
 
       {weather.warnings && weather.warnings.length > 0 && (
         <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-[11px] text-[#991B1B] font-medium">

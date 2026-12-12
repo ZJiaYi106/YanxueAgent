@@ -195,7 +195,14 @@ export async function runPlanningReAct(params: {
     calledSignatures.add(sig);
 
     try {
-      const { result } = await registry.call(toolName, args, ctx);
+      const enrichedArgs =
+        toolName === "get_weather" && !args.regionHint
+          ? {
+              ...args,
+              regionHint: [params.form.departure, params.form.schoolName].filter(Boolean).join(" "),
+            }
+          : args;
+      const { result } = await registry.call(toolName, enrichedArgs, ctx);
       const { observation, snippet } = summarizeToolObservation(toolName, result);
       if (snippet) collectedSnippets.push(snippet);
       return { ok: true, observation };

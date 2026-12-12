@@ -345,7 +345,48 @@ function upgradeStripArrayGradient(slideXml: string): { xml: string; upgradedCou
 }
 
 /**
- * 批量扫描并平滑升级整个 .pptx 文件内所有存在「硬切涂层分界线」的遮罩页
+ * 清理 pptxgenjs 在极扁分割线/横线/装饰细条上自动残留的默认 1pt #333333 粗黑双描边（<a:ln w="12700">），
+ * 让所有新生成的研学手册/方案细线天生呈现利落无描边的干净发丝线效果！
+ */
+export function stripDefaultDarkHairlineStrokes(slideXml: string): {
+  xml: string;
+  cleanedCount: number;
+} {
+  let cleanedCount = 0;
+  const xml = slideXml.replace(/<p:sp\b[\s\S]*?<\/p:sp>/g, (sp) => {
+    // 含文字的形状不动
+    if (/<a:t>[^<]*\S[^<]*<\/a:t>/.test(sp)) return sp;
+    const ext = sp.match(/<a:ext\s+cx="(\d+)"\s+cy="(\d+)"/);
+    if (!ext) return sp;
+    const cx = parseInt(ext[1], 10);
+    const cy = parseInt(ext[2], 10);
+    const isThinDivider =
+      (cy > 0 && cy <= 25000 && cx >= 200000) || (cx > 0 && cx <= 25000 && cy >= 200000);
+    if (!isThinDivider) return sp;
+
+    const spPrMatch = sp.match(/<p:spPr[\s\S]*?<\/p:spPr>/);
+    if (!spPrMatch) return sp;
+    const spPr = spPrMatch[0];
+    const lnMatch = spPr.match(/<a:ln\b[^>]*>[\s\S]*?<\/a:ln>/);
+    if (!lnMatch || /<a:noFill\b/.test(lnMatch[0])) return sp;
+    // 仅清理默认粗黑描边（#333333 / #000000 / w >= 9525 且形状本身已有 <a:solidFill>）
+    const bodyWithoutLn = spPr.replace(lnMatch[0], "");
+    const hasSolidFill = /<a:solidFill\b/.test(bodyWithoutLn);
+    const isDefaultDarkStroke =
+      /<a:srgbClr\s+val="(?:333333|000000)"/i.test(lnMatch[0]) ||
+      (hasSolidFill && /\bw="12700"/.test(lnMatch[0]));
+    if (!hasSolidFill || !isDefaultDarkStroke) return sp;
+
+    cleanedCount += 1;
+    const nextSpPr = spPr.replace(lnMatch[0], "<a:ln><a:noFill/></a:ln>");
+    return sp.replace(spPr, nextSpPr);
+  });
+  return { xml, cleanedCount };
+}
+
+/**
+ * 批量扫描并平滑升级整个 .pptx 文件内所有存在「硬切涂层分界线」的遮罩页，
+ * 同时自动剥离极扁分割线矩形上残留的默认粗黑描边（#333333）。
  */
 export async function smoothAllScrimsInPptxFile(pptxPath: string): Promise<{
   touchedSlides: number[];
@@ -358,9 +399,10 @@ export async function smoothAllScrimsInPptxFile(pptxPath: string): Promise<{
   for (const sPath of slideFiles) {
     const xml = await zip.files[sPath].async("string");
     const stripResult = upgradeStripArrayGradient(xml);
-    const { xml: nextXml, upgradedCount } = upgradeStackedScrimsToSmoothGradient(stripResult.xml);
-    if (upgradedCount > 0 || stripResult.upgradedCount > 0) {
-      zip.file(sPath, nextXml);
+    const { xml: scrimXml, upgradedCount } = upgradeStackedScrimsToSmoothGradient(stripResult.xml);
+    const hairlineResult = stripDefaultDarkHairlineStrokes(scrimXml);
+    if (upgradedCount > 0 || stripResult.upgradedCount > 0 || hairlineResult.cleanedCount > 0) {
+      zip.file(sPath, hairlineResult.xml);
       touchedSlides.push(parseInt(sPath.match(/slide(\d+)/)![1], 10));
     }
   }

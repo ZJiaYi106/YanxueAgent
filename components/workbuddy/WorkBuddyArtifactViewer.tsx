@@ -194,7 +194,7 @@ export function WorkBuddyArtifactViewer({
 
       {/* 多版本文件切换胶囊栏 */}
       {artifacts.length > 1 && (
-        <div className="relative z-10 px-4 py-2 bg-[#F7F7F5] border-b border-[#E8E6E1] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="relative z-10 px-4 py-2 bg-[#F7F7F5] border-b border-[#E8E6E1] flex flex-wrap items-center gap-1.5">
           <span className="text-[10.5px] font-bold text-[#8C8A84] mr-1 shrink-0">
             版本切换 ({artifacts.length})
           </span>
@@ -204,14 +204,14 @@ export function WorkBuddyArtifactViewer({
               <button
                 key={item.id}
                 onClick={() => setSelectedId(item.id)}
-                className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border transition-all ${
+                className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition-all max-w-full ${
                   isSel
                     ? "bg-white border-[#F5D7A4] text-[#151514] font-bold shadow-xs"
                     : "bg-transparent border-transparent text-[#6B6A65] hover:bg-white/80"
                 }`}
               >
                 {getFormatBadge(item.format)}
-                <span className="max-w-[200px] truncate">{item.title}</span>
+                <span className="max-w-[160px] truncate">{item.title}</span>
               </button>
             );
           })}

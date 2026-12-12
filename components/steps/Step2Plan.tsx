@@ -219,6 +219,8 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
     ? `${effectiveWeather.source} · ${effectiveWeather.city || ""} ${effectiveWeather.tempRange || ""}`.trim()
     : "已实时接入和风天气 QWeather API（7日预报与官方气象灾害预警）";
 
+  const departure = useProjectStore((s) => s.getCurrentProject().form.departure);
+  const schoolName = useProjectStore((s) => s.getCurrentProject().form.schoolName);
   const fetchLiveWeather = useCallback(async () => {
     const city = (destination || "").trim();
     if (!city) return;
@@ -231,7 +233,8 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
           city,
           dateFrom: startDate || undefined,
           dateTo: endDate || undefined,
-          settings: { qweatherApiHost, qweatherApiKey },
+          regionHint: [departure, schoolName].filter(Boolean).join(" ") || undefined,
+          settings: { qweatherApiHost, qweatherApiKey, amapApiKey },
         }),
       });
       if (res.ok) {
@@ -243,7 +246,7 @@ export function Step2Plan({ loading, onRegeneratePlan, onConfirmToStep3 }: Step2
     } finally {
       setWeatherFetching(false);
     }
-  }, [destination, startDate, endDate, qweatherApiHost, qweatherApiKey]);
+  }, [destination, departure, schoolName, startDate, endDate, qweatherApiHost, qweatherApiKey, amapApiKey]);
 
   // 已配置和风天气且当前项目有目的地时，自动拉取真实逐日预报用于 WebGL 棱镜天气卡片
   useEffect(() => {

@@ -1841,9 +1841,9 @@ export function ObsidianKnowledgeGraph({
       )}
 
       {/* 底部官网同款集群胶囊筛选条 */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between gap-2 p-3">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-2 p-3">
         <div
-          className={`pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-2xl border px-2.5 py-1.5 shadow-sm backdrop-blur-md max-w-full ${panelClass}`}
+          className={`pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-2xl border px-2.5 py-1.5 shadow-sm backdrop-blur-md max-w-full ${panelClass}`}
         >
           <button
             type="button"
@@ -1888,7 +1888,7 @@ export function ObsidianKnowledgeGraph({
           })}
         </div>
 
-        <div className={`hidden xl:block pointer-events-none rounded-full border px-2.5 py-1 text-[10px] backdrop-blur-md ${panelClass} ${mutedText}`}>
+        <div className={`hidden 2xl:block pointer-events-none rounded-full border px-2.5 py-1 text-[10px] backdrop-blur-md shrink-0 ${panelClass} ${mutedText}`}>
           拖拽节点弹性牵引 · 单击查看百科/展开章节 · 双击直达原件 · 滚轮缩放
         </div>
       </div>

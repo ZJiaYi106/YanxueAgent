@@ -130,7 +130,10 @@ export function Step4Proposal({
       dismissedJobId !== workBuddyJob.id &&
       (workBuddyJob.status !== "completed" || !hasArtifacts)
   );
-  const isBusyGenerating = generationInProgress || Boolean(generatingKey);
+  // 若 WorkBuddy 方案成品已落盘且未在重新生成，后台旧文本底稿流式补全不应阻断用户进入 Step5
+  const isBusyGenerating = hasArtifacts
+    ? generationInProgress
+    : generationInProgress || Boolean(generatingKey);
   const layoutSummary = pageLayoutLabel(selectedLayout);
   const formatSummary = selectedFormats.map((f) => f.toUpperCase()).join(" / ");
 

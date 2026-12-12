@@ -355,9 +355,9 @@ interface ProjectStoreState {
   setActiveInspectorTab: (tab: InspectorTab) => void;
 }
 
-/** 价格指令写入预算行后的状态备注：去掉「待填实际单价」标记，保留老师减免说明 */
+/** 价格指令写入预算行后的状态备注：去掉「待填实际单价 / 待填实际保单单价」标记，保留老师减免说明 */
 function noteAfterPriceFilled(note: string | undefined): string {
-  const n = (note || "").replace(/，?待填实际单价/g, "").trim();
+  const n = (note || "").replace(/，?待填实际(?:保单)?单价/g, "").trim();
   return n || "已填实际单价";
 }
 
@@ -1311,6 +1311,7 @@ export const useProjectStore = create<ProjectStoreState>()(
                 ...(patch.quantity !== undefined ? { quantityBasis: "manual" as const, multiplier: undefined } : {}),
                 subtotal: Math.round(unitPrice * quantity),
                 priceSource: unitPrice > 0 ? ("supplier" as const) : ("estimate" as const),
+                note: unitPrice > 0 ? noteAfterPriceFilled(it.note) : it.note,
               };
             });
             const total = updatedItems.reduce((s, i) => s + i.subtotal, 0);

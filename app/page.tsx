@@ -33,7 +33,12 @@ const DigitalStudioModal = dynamic(
   () => import("@/components/studio/DigitalStudioModal").then((m) => m.DigitalStudioModal),
   { ssr: false }
 );
+const AgentInspector = dynamic(
+  () => import("@/components/inspector/AgentInspector").then((m) => m.AgentInspector),
+  { ssr: false }
+);
 import { beginProjectRequest, useProjectStore } from "@/lib/store/projectStore";
+import { useStageViewportStore } from "@/lib/store/stageViewportStore";
 import { PROPOSAL_SECTIONS } from "@/lib/agent/prompts";
 import { buildEmptyProposalSections, combineSectionsMarkdown } from "@/lib/agent/generator";
 import { computeBudgetSheet } from "@/lib/agent/tools/calcBudget";
@@ -62,6 +67,7 @@ export default function HomePage() {
   const [workBuddyOpen, setWorkBuddyOpen] = useState(false);
   const [workBuddyModalTab, setWorkBuddyModalTab] = useState<"dispatch" | "enterprise" | "mcp">("dispatch");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
   const [toasts, setToasts] = useState<LiquidToastItem[]>([]);
 
   // WorkBuddy 实时同步与主动派发状态
@@ -111,6 +117,18 @@ export default function HomePage() {
     });
   }, [currentStep, renderedStep]);
 
+  // 切换步骤或项目时清除不匹配的「展播厅聚焦偏向」，彻底杜绝 Step 5 残留 Step 4 的方案页偏向
+  useEffect(() => {
+    const stageState = useStageViewportStore.getState();
+    const cur = stageState.activeStage;
+    if (!cur) return;
+    const expectedKind =
+      currentStep === 4 ? "proposal" : currentStep === 5 ? "handbook" : null;
+    if (!expectedKind || cur.kind !== expectedKind) {
+      stageState.setActiveStage(null);
+    }
+  }, [currentStep]);
+
   useEffect(() => {
     if (prevRenderedStepRef.current === renderedStep) return;
     prevRenderedStepRef.current = renderedStep;
@@ -133,7 +151,9 @@ export default function HomePage() {
   const currentProjectSchool = useProjectStore((s) => s.getCurrentProject().form.schoolName);
   const currentProjectDest = useProjectStore((s) => s.getCurrentProject().form.destination);
 
+  // 切换项目时同步清除旧项目展播厅聚焦偏向，并依据已有 WorkBuddy 产物自动校准 Step 4/5 完成态
   useEffect(() => {
+    useStageViewportStore.getState().setActiveStage(null);
     setLoadingPlan(false);
     setLoadingResources(false);
     setGeneratingSectionKey(null);
@@ -149,6 +169,16 @@ export default function HomePage() {
     const proj = store.getCurrentProject();
     if (proj.review && proj.review.artifactsVersion !== artifactVersion(workBuddySnapshot.artifacts, proj)) {
       store.invalidateReview();
+    }
+    const matched = workBuddySnapshot.artifacts.filter((a) => artifactBelongsToProject(a, proj));
+    if (matched.some((a) => a.target === "proposal") && proj.stepStatuses[4] === "todo" && !proj.proposal?.isStale) {
+      store.updateStepStatus(4, "done");
+    }
+    if (
+      matched.some((a) => a.target === "handbook_student" || a.target === "handbook_teacher") &&
+      proj.stepStatuses[5] === "todo"
+    ) {
+      store.updateStepStatus(5, "done");
     }
   }, [currentProjectId, workBuddySnapshot, reviewedArtifacts]);
 
@@ -307,7 +337,8 @@ export default function HomePage() {
 
         const data = payload as WorkBuddySyncSnapshot;
 
-        // 检查是否有新完成的派发任务
+        // 检查是否有属于「当前打开项目」的新完成派发任务，彻底隔离其他历史项目的串场弹窗
+        const activeProj = useProjectStore.getState().getCurrentProject();
         const completedNow = (data.jobs || []).filter((j) => j.status === "completed");
         if (completedJobIdsRef.current === null) {
           completedJobIdsRef.current = new Set(completedNow.map((j) => j.id));
@@ -315,16 +346,22 @@ export default function HomePage() {
           const newlyCompleted = completedNow.find((j) => !completedJobIdsRef.current!.has(j.id));
           completedNow.forEach((j) => completedJobIdsRef.current!.add(j.id));
           if (newlyCompleted) {
-            showToast(
-              `✅ WorkBuddy 已完成生成并回显：${
-                newlyCompleted.outputFileNames?.[0] || newlyCompleted.projectName
-              }`
-            );
+            if (!newlyCompleted.projectId || newlyCompleted.projectId === activeProj.id) {
+              showToast(
+                `✅ WorkBuddy 已完成生成并回显：${
+                  newlyCompleted.outputFileNames?.[0] || newlyCompleted.projectName
+                }`
+              );
+            }
           } else {
             const prevRev = lastRevisionRef.current;
             if (prevRev !== null && prevRev !== data.revision && data.artifacts.length > 0) {
-              const newest = data.artifacts[0];
-              showToast(`⚡ 已收到 WorkBuddy 新产物：${newest.fileName}（可在对应画布直接预览）`);
+              const newestForCur = data.artifacts.find((a) =>
+                artifactBelongsToProject(a, activeProj)
+              );
+              if (newestForCur && newestForCur.fileName === data.artifacts[0].fileName) {
+                showToast(`⚡ 已收到 WorkBuddy 新产物：${newestForCur.fileName}（可在对应画布直接预览）`);
+              }
             }
           }
         }
@@ -1279,6 +1316,7 @@ export default function HomePage() {
           onOpenDigitalStudio={() => setDigitalStudioOpen(true)}
           onOpenWorkBuddy={handleOpenWorkBuddyDispatch}
           onOpenSettings={handleOpenSettings}
+          onOpenInspector={() => setInspectorDrawerOpen(true)}
           chatCollapsed={chatCollapsed}
           onToggleChat={handleToggleChat}
           workBuddyCount={projectArtifacts.length}
@@ -1332,7 +1370,16 @@ export default function HomePage() {
                 loading={loadingResources}
                 onRematchResources={handleMatchResources}
                 onCompressBudget={handleCompressBudget}
-                onConfirmToStep4={() => handleGenerateProposal(false)}
+                onConfirmToStep4={() => {
+                  const proj = useProjectStore.getState().getCurrentProject();
+                  const fmts = proj.exportPreferences?.proposalFormats || ["docx", "pptx"];
+                  // 若用户仅需 PPT 演示方案（未勾 Word/MD），直接切入 Step4 演播厅，避免后台空耗 11 章文本流式撰写
+                  if (!fmts.includes("docx") && !fmts.includes("md")) {
+                    setCurrentStep(4);
+                    return;
+                  }
+                  handleGenerateProposal(false);
+                }}
               />
             </div>
           )}
@@ -1498,6 +1545,31 @@ export default function HomePage() {
       )}
 
       {settingsOpen && <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />}
+
+      {inspectorDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[2px]"
+          onClick={() => setInspectorDrawerOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-label="Agent 架构五栏透视面板"
+            className="relative h-full w-[440px] max-w-[94vw] bg-white shadow-2xl border-l border-slate-200 flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setInspectorDrawerOpen(false)}
+              className="absolute top-2.5 right-3 z-20 px-2.5 py-1 rounded-full bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 shadow-xs"
+            >
+              关闭 ✕
+            </button>
+            <div className="flex-1 min-h-0">
+              <AgentInspector />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
