@@ -33,7 +33,7 @@ const DigitalStudioModal = dynamic(
   () => import("@/components/studio/DigitalStudioModal").then((m) => m.DigitalStudioModal),
   { ssr: false }
 );
-import { useProjectStore } from "@/lib/store/projectStore";
+import { beginProjectRequest, useProjectStore } from "@/lib/store/projectStore";
 import { PROPOSAL_SECTIONS } from "@/lib/agent/prompts";
 import { buildEmptyProposalSections, combineSectionsMarkdown } from "@/lib/agent/generator";
 import { computeBudgetSheet } from "@/lib/agent/tools/calcBudget";
@@ -45,7 +45,7 @@ import {
   WorkBuddySlideFocusRequest,
   WorkBuddySyncSnapshot,
 } from "@/types/workbuddy";
-import { artifactBelongsToProject } from "@/lib/workbuddy/artifactMatch";
+import { artifactBelongsToProject, artifactVersion } from "@/lib/workbuddy/artifactMatch";
 import { getPageLayoutSpec } from "@/lib/export/pageLayout";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
 import { PaperShaderCanvas } from "@/components/ui/paper-shader-canvas";
@@ -128,9 +128,29 @@ export default function HomePage() {
   // 当前项目身份标识（原始值订阅，切换项目/更名/改表单时才变化）——用于把共享收件箱中的
   // WorkBuddy 产物与派发任务按项目隔离，杜绝新建项目看到上一个项目的 PPT 演示
   const currentProjectId = useProjectStore((s) => s.getCurrentProject().id);
+  const reviewedArtifacts = useProjectStore((s) => s.getCurrentProject().review?.artifactsVersion);
   const currentProjectName = useProjectStore((s) => s.getCurrentProject().name);
   const currentProjectSchool = useProjectStore((s) => s.getCurrentProject().form.schoolName);
   const currentProjectDest = useProjectStore((s) => s.getCurrentProject().form.destination);
+
+  useEffect(() => {
+    setLoadingPlan(false);
+    setLoadingResources(false);
+    setGeneratingSectionKey(null);
+    setLoadingHandbook(null);
+    setHandbookError(null);
+    setLoadingReview(false);
+    setFixingIssueId(null);
+  }, [currentProjectId]);
+
+  useEffect(() => {
+    if (!workBuddySnapshot) return;
+    const store = useProjectStore.getState();
+    const proj = store.getCurrentProject();
+    if (proj.review && proj.review.artifactsVersion !== artifactVersion(workBuddySnapshot.artifacts, proj)) {
+      store.invalidateReview();
+    }
+  }, [currentProjectId, workBuddySnapshot, reviewedArtifacts]);
 
   const createNewProject = useProjectStore((s) => s.createNewProject);
   const setCurrentStep = useProjectStore((s) => s.setCurrentStep);
@@ -257,8 +277,7 @@ export default function HomePage() {
   const fetchWorkBuddySync = useCallback(
     async (silent = true) => {
       try {
-        // 存量无归属产物一次性确权（每会话仅一次）：文件名完整命中某项目名即永久盖章，
-        // 此后所有产物匹配只认精确 projectId——新项目永远干净
+        // 仅迁移可唯一识别的历史文件；后续只按 projectId 匹配。
         if (!legacyClaimedRef.current) {
           legacyClaimedRef.current = true;
           try {
@@ -527,6 +546,7 @@ export default function HomePage() {
     updateStepStatus(1, "done");
     updateStepStatus(2, "doing");
     setLoadingPlan(true);
+    const request = beginProjectRequest("plan");
 
     try {
       const latestProj = useProjectStore.getState().getCurrentProject();
@@ -541,6 +561,7 @@ export default function HomePage() {
         }),
       });
       const data = await res.json();
+      if (!request.current()) return;
       if (!res.ok) throw new Error(data.error || "规划生成失败");
 
       setPlan(data.plan);
@@ -556,9 +577,9 @@ export default function HomePage() {
         step: 2,
       });
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "生成规划失败");
+      if (request.current()) showToast(err instanceof Error ? err.message : "生成规划失败");
     } finally {
-      setLoadingPlan(false);
+      if (request.latest()) setLoadingPlan(false);
     }
   };
 
@@ -577,6 +598,7 @@ export default function HomePage() {
     setCurrentStep(3);
     updateStepStatus(3, "doing");
     setLoadingResources(true);
+    const request = beginProjectRequest("resources");
 
     try {
       const latestProj = useProjectStore.getState().getCurrentProject();
@@ -590,6 +612,7 @@ export default function HomePage() {
         }),
       });
       const data = await res.json();
+      if (!request.current()) return;
       if (!res.ok) throw new Error(data.error || "资源匹配失败");
 
       setResourcesAndBudget(data.resources, data.budget);
@@ -609,9 +632,9 @@ export default function HomePage() {
         ],
       });
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "商库匹配失败");
+      if (request.current()) showToast(err instanceof Error ? err.message : "商库匹配失败");
     } finally {
-      setLoadingResources(false);
+      if (request.latest()) setLoadingResources(false);
     }
   };
 
@@ -663,6 +686,7 @@ export default function HomePage() {
       return;
     }
 
+    const request = beginProjectRequest("proposal");
     let failedSecTitle: string | null = null;
     let failedMsg: string | null = null;
 
@@ -683,11 +707,13 @@ export default function HomePage() {
             }),
           });
           const data = await res.json();
+          if (!request.current(latestProj)) return;
           if (!res.ok || !data.content) {
             throw new Error(data.error || `章节（${secKey}）生成失败`);
           }
           updateProposalSection(secKey, data.content, "done");
         } catch (secErr: unknown) {
+          if (!request.current(latestProj)) return;
           const errStr = secErr instanceof Error ? secErr.message : "章节生成失败";
           const secMeta = PROPOSAL_SECTIONS.find((s) => s.key === secKey);
           failedSecTitle = secMeta?.title || secKey;
@@ -723,8 +749,10 @@ export default function HomePage() {
           payload: { step: 4, label: "Step4 研学方案全章" },
         }),
       });
+      if (!request.current(afterProj)) return;
       if (reflRes.ok) {
         const rd = await reflRes.json();
+        if (!request.current(afterProj)) return;
         if (rd.reflectionLog) appendReflectionLog(rd.reflectionLog);
       }
 
@@ -748,9 +776,9 @@ export default function HomePage() {
             ],
       });
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "方案生成异常");
+      if (request.latest()) showToast(err instanceof Error ? err.message : "方案生成异常");
     } finally {
-      setGeneratingSectionKey(null);
+      if (request.latest()) setGeneratingSectionKey(null);
     }
   };
 
@@ -761,6 +789,7 @@ export default function HomePage() {
     mode: "rewrite" | "expand" | "condense" | "custom",
     customInstruction?: string
   ) => {
+    const request = beginProjectRequest("refine");
     const latestProj = useProjectStore.getState().getCurrentProject();
     const res = await fetch("/api/agent/step", {
       method: "POST",
@@ -773,6 +802,7 @@ export default function HomePage() {
       }),
     });
     const data = await res.json();
+    if (!request.current()) return;
     if (!res.ok || !data.content) {
       showToast(data.error || `「${sectionTitle}」精修失败`);
       return;
@@ -786,6 +816,7 @@ export default function HomePage() {
     setCurrentStep(5);
     updateStepStatus(5, "doing");
     setLoadingHandbook(mode);
+    const request = beginProjectRequest("handbook");
     setHandbookError(null);
 
     try {
@@ -804,6 +835,7 @@ export default function HomePage() {
           }),
         });
         const data = await res.json();
+        if (!request.current(latestProj)) return;
         if (!res.ok || !data.doc) {
           const errMsg = data.error || `《研学手册（${ver === "student" ? "学生版" : "教师带队版"}）》生成失败`;
           setHandbookError({ version: ver, message: errMsg });
@@ -828,9 +860,9 @@ export default function HomePage() {
         ],
       });
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "手册生成异常");
+      if (request.latest()) showToast(err instanceof Error ? err.message : "手册生成异常");
     } finally {
-      setLoadingHandbook(null);
+      if (request.latest()) setLoadingHandbook(null);
     }
   };
 
@@ -839,6 +871,8 @@ export default function HomePage() {
     setCurrentStep(6);
     updateStepStatus(6, "doing");
     setLoadingReview(true);
+    setFixingIssueId(null);
+    const request = beginProjectRequest("review");
 
     try {
       const latestProj = useProjectStore.getState().getCurrentProject();
@@ -852,6 +886,7 @@ export default function HomePage() {
         }),
       });
       const data = await res.json();
+      if (!request.current()) return;
       if (!res.ok) throw new Error(data.error || "校验失败");
 
       setReview(data.review);
@@ -862,14 +897,16 @@ export default function HomePage() {
         void syncProjectToServerMemory(passedProj);
       }
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "质检执行异常");
+      if (request.current()) showToast(err instanceof Error ? err.message : "质检执行异常");
     } finally {
-      setLoadingReview(false);
+      if (request.latest()) setLoadingReview(false);
     }
   };
 
   const handleAutoFixIssue = async (issueId: string) => {
     setFixingIssueId(issueId);
+    setLoadingReview(false);
+    const request = beginProjectRequest("review");
     try {
       const latestProj = useProjectStore.getState().getCurrentProject();
       const res = await fetch("/api/agent/step", {
@@ -883,15 +920,23 @@ export default function HomePage() {
         }),
       });
       const data = await res.json();
+      if (!request.current()) return;
       if (!res.ok) throw new Error(data.error || "自动修复失败");
-
-      replaceCurrentProject(data.updatedProject);
+      const fixed = data.updatedProject;
+      if (fixed?.id !== latestProj.id || !data.review) throw new Error("复检结果与当前项目不符");
+      const current = useProjectStore.getState().getCurrentProject();
+      replaceCurrentProject({
+        ...current, form: fixed.form, missingFields: fixed.missingFields, plan: fixed.plan,
+        budget: fixed.budget, proposal: fixed.proposal, review: data.review,
+        stepStatuses: { ...current.stepStatuses, 6: data.review.passed ? "done" : "warning" },
+      });
       if (data.reflectionLog) appendReflectionLog(data.reflectionLog);
-      showToast(data.fixNote || "已完成一键修复并复检");
+      if (data.review.passed) void syncProjectToServerMemory(useProjectStore.getState().getCurrentProject());
+      showToast(`${data.fixNote || ""} 复检得分：${data.review.score}/100。`);
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "自动修复失败");
+      if (request.current()) showToast(err instanceof Error ? err.message : "自动修复失败");
     } finally {
-      setFixingIssueId(null);
+      if (request.latest()) setFixingIssueId(null);
     }
   };
 

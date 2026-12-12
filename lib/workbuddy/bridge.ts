@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import JSZip from "jszip";
-import { AppSettings, DocumentSection, Project, isTeacherFreeMeal, isTeacherFreeTicket } from "@/types/project";
+import { AppSettings, DocumentSection, Project, effectiveTheme, isTeacherFreeMeal, isTeacherFreeTicket } from "@/types/project";
 import {
   WorkBuddyArtifact,
   WorkBuddyFileFormat,
@@ -20,6 +20,7 @@ import {
 } from "./jobs";
 import { getOrderedSlideParts } from "./pptxSlideOrder";
 
+import { withManifest, writeArtifact } from "./artifactWriter.cjs";
 export { ensureWorkBuddyDirs, getWorkBuddyPaths } from "./jobs";
 
 interface ManifestRecord {
@@ -29,6 +30,7 @@ interface ManifestRecord {
   source?: WorkBuddySource;
   updatedAt?: string;
   projectId?: string;
+  jobId?: string;
 }
 
 interface SyncManifest {
@@ -134,10 +136,10 @@ async function readManifest(): Promise<SyncManifest> {
   }
 }
 
-async function writeManifest(manifest: SyncManifest) {
+async function editManifest(edit: (m: SyncManifest) => void | Promise<void>) {
   await ensureWorkBuddyDirs();
   const { manifestPath } = getWorkBuddyPaths();
-  await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+  await withManifest(manifestPath, edit);
   bridgeCache.lastSnapshot = null;
 }
 
@@ -332,13 +334,16 @@ export async function parsePptxSlides(buf: Buffer): Promise<{
 /**
  * 将网页端当前项目需求、规划与报价导出给 WorkBuddy 读取
  */
-export async function exportProjectContextForWorkBuddy(project: Project, settings: AppSettings) {
+export async function exportProjectContextForWorkBuddy(project: Project, settings: AppSettings, jobId?: string) {
   await ensureWorkBuddyDirs();
-  const { contextDir, inboxDir } = getWorkBuddyPaths();
+  const { contextDir: root, inboxDir } = getWorkBuddyPaths();
+  const contextDir = jobId ? path.join(root, jobId) : root;
+  await fs.mkdir(contextDir, { recursive: true });
   const now = new Date().toISOString();
 
   const jsonPayload = {
     exportedAt: now,
+    jobId,
     projectId: project.id,
     projectName: project.name,
     orgProfile: {
@@ -355,7 +360,7 @@ export async function exportProjectContextForWorkBuddy(project: Project, setting
       proposalFormats: ["docx", "pptx"],
       handbookFormats: ["docx", "pptx"],
     },
-    inboxDir,
+    ...(jobId ? {} : { inboxDir }),
   };
 
   await fs.writeFile(
@@ -375,7 +380,7 @@ export async function exportProjectContextForWorkBuddy(project: Project, setting
       isTeacherFreeTicket(f) ? "老师免费" : "师生全员计费"
     }；交通大巴：${f.teacherFreeTransport ? "老师免费" : "师生全员分摊"}`,
     `- **研学路线**：${f.departure || "待定"} → ${f.destination || "待定"}（${f.startDate} 至 ${f.endDate}，共 ${f.days} 天）`,
-    `- **课程主线**：${f.courseTheme || "待定"}`,
+    `- **课程主线**：${effectiveTheme(f) || "待定"}`,
     `- **预算标准**：${f.budgetType === "per_person" ? "人均" : "总额"} ¥${f.budgetAmount}${
       project.budget ? `（已核算总计 ¥${project.budget.total}，学生人均 ¥${project.budget.perPerson}）` : ""
     }`,
@@ -388,8 +393,9 @@ export async function exportProjectContextForWorkBuddy(project: Project, setting
           .join("")}`
       : "- **机构主体**：未指定（切勿虚构承办机构名称或资质号）",
     "",
-    `## 交付回传规范（WorkBuddy 生成后请保存到以下目录，本网页将自动实时解析展示）`,
-    `- **同步收件箱目录**：\`${inboxDir}\``,
+    `## 交付回传规范`,
+    jobId ? `- 任务 ID：${jobId}。请按任务指令指定路径输出，或通过 MCP / Webhook 携带该 jobId 回传。`
+      : `- 请通过 MCP / Webhook 携带 projectId=${project.id} 回传。`,
     `- **命名约定**：`,
     `  - 研学方案：文件名包含「方案」（如 \`${project.name}_研学方案.md\` / \`.docx\` / \`.pptx\` / \`.pdf\`）`,
     `  - 学生研学手册：文件名包含「学生」（如 \`${project.name}_学生研学手册.md\` / \`.docx\` / \`.pptx\`）`,
@@ -407,9 +413,7 @@ export async function exportProjectContextForWorkBuddy(project: Project, setting
 
   await fs.writeFile(path.join(contextDir, "current-project-brief.md"), briefMd, "utf-8");
 
-  const manifest = await readManifest();
-  manifest.lastContextExportAt = now;
-  await writeManifest(manifest);
+  await editManifest(manifest => { manifest.lastContextExportAt = now; });
 
   return {
     exportedAt: now,
@@ -451,6 +455,7 @@ export async function saveWorkBuddyArtifact(params: {
   base64?: string;
   source: WorkBuddySource;
   projectId?: string;
+  jobId?: string;
 }): Promise<WorkBuddyArtifact> {
   await ensureWorkBuddyDirs();
   const { inboxDir } = getWorkBuddyPaths();
@@ -465,29 +470,14 @@ export async function saveWorkBuddyArtifact(params: {
 
   const rawName = params.fileName?.trim() || `${defaultPrefix}${ext}`;
   const safeBase = path.basename(rawName).replace(/[\\/:*?"<>|]/g, "_");
-  const finalName = safeBase.toLowerCase().endsWith(ext) ? safeBase : `${safeBase}${ext}`;
-  const fullPath = path.join(inboxDir, finalName);
-
-  if (params.base64) {
-    const bin = Buffer.from(params.base64, "base64");
-    await fs.writeFile(fullPath, bin);
-  } else if (typeof params.content === "string") {
-    await fs.writeFile(fullPath, params.content, "utf-8");
-  } else {
-    throw new Error("缺少文件内容（需提供 content 或 base64）");
-  }
-
-  const now = new Date().toISOString();
-  const manifest = await readManifest();
-  manifest.records[finalName] = {
-    fileName: finalName,
-    target: params.target,
-    title: params.title || finalName.replace(/\.[^.]+$/, ""),
-    source: params.source,
-    updatedAt: now,
-    projectId: params.projectId || manifest.records[finalName]?.projectId,
-  };
-  await writeManifest(manifest);
+  const name = safeBase.toLowerCase().endsWith(ext) ? safeBase : `${safeBase}${ext}`;
+  const bytes = params.base64 ? Buffer.from(params.base64, "base64") : params.content;
+  if (!bytes?.length) throw new Error("缺少文件内容（需提供 content 或 base64）");
+  const finalName = await writeArtifact(getWorkBuddyPaths().manifestPath, inboxDir, name, bytes, {
+    target: params.target, title: params.title, source: params.source, projectId: params.projectId, jobId: params.jobId,
+  });
+  parsedFileCache.delete(finalName);
+  invalidateWorkBuddySnapshotCache();
 
   const snapshot = await scanWorkBuddyInbox();
   const found = snapshot.artifacts.find((a) => a.fileName === finalName);
@@ -501,36 +491,33 @@ export async function removeWorkBuddyArtifact(fileName: string) {
   const { inboxDir } = getWorkBuddyPaths();
   const safeName = path.basename(fileName);
   const fullPath = path.join(inboxDir, safeName);
-  await fs.unlink(fullPath).catch(() => {});
+  await editManifest(async manifest => {
+    await fs.unlink(fullPath);
+    delete manifest.records[safeName];
+  });
   parsedFileCache.delete(safeName);
   bridgeCache.lastSnapshot = null;
   scheduleSaveDiskIndex();
-  const manifest = await readManifest();
-  delete manifest.records[safeName];
-  await writeManifest(manifest);
 }
 
 /**
  * 给收件箱中已存在的文件打上项目归属标记（用于外部 CLI / 手动落盘、未经 saveWorkBuddyArtifact 的文件）
  */
 export async function stampWorkBuddyArtifactsProject(fileNames: string[], projectId: string) {
-  if (!projectId || fileNames.length === 0) return;
-  const manifest = await readManifest();
-  let changed = false;
-  for (const rawName of fileNames) {
-    const safeName = path.basename(rawName);
-    const existing = manifest.records[safeName];
-    if (existing?.projectId === projectId) continue;
-    manifest.records[safeName] = {
-      ...existing,
-      fileName: safeName,
-      projectId,
-    };
-    changed = true;
-  }
-  if (changed) {
-    await writeManifest(manifest);
-  }
+  if (!projectId || fileNames.length === 0) return [] as string[];
+  const { inboxDir } = getWorkBuddyPaths();
+  const claimed: string[] = [];
+  await editManifest(async manifest => {
+    for (const rawName of fileNames) {
+      const safeName = path.basename(rawName);
+      const existing = manifest.records[safeName];
+      if (existing?.projectId) continue;
+      if (!(await fs.stat(path.join(inboxDir, safeName)).catch(() => null))?.isFile()) continue;
+      manifest.records[safeName] = { ...existing, fileName: safeName, projectId };
+      claimed.push(safeName);
+    }
+  });
+  return claimed;
 }
 
 /**
@@ -580,11 +567,11 @@ export async function scanWorkBuddyInbox(): Promise<WorkBuddySyncSnapshot> {
   const fileStats = statResults.filter((x): x is NonNullable<typeof x> => x !== null);
 
   const fastParts = fileStats
-    .map((f) => `${f.entry.name}:${f.stat.size}:${Math.round(f.stat.mtimeMs)}`)
+    .map((f) => `${f.entry.name}:${f.stat.size}:${f.stat.mtimeMs}:${f.stat.ino}`)
     .sort();
-  const fastSig = `${fastParts.join("|")}##m:${manifestStat ? Math.round(manifestStat.mtimeMs) : 0}:${
+  const fastSig = `${fastParts.join("|")}##m:${manifestStat?.ino}:${manifestStat?.mtimeMs}:${
     manifestStat?.size || 0
-  }##j:${jobsStat ? Math.round(jobsStat.mtimeMs) : 0}:${jobsStat?.size || 0}`;
+  }##j:${jobsStat?.ino}:${jobsStat?.mtimeMs}:${jobsStat?.size || 0}`;
 
   if (bridgeCache.lastSnapshot && bridgeCache.lastSnapshot.fastSig === fastSig) {
     return bridgeCache.lastSnapshot.snapshot;
@@ -601,8 +588,8 @@ export async function scanWorkBuddyInbox(): Promise<WorkBuddySyncSnapshot> {
       const format = SUPPORTED_EXTS[ext];
       seenFiles.add(entry.name);
       const meta = manifest.records[entry.name];
-      const sig = `${stat.size}:${Math.round(stat.mtimeMs)}:${meta?.target || ""}`;
-      revParts.push(`${entry.name}:${sig}`);
+      const sig = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${meta?.target || ""}`;
+      revParts.push(`${entry.name}:${sig}:${JSON.stringify(meta)}`);
 
       let cached = parsedFileCache.get(entry.name);
       if (!cached || cached.sig !== sig) {
@@ -643,9 +630,10 @@ export async function scanWorkBuddyInbox(): Promise<WorkBuddySyncSnapshot> {
         format,
         source: meta?.source || "local_folder",
         sizeBytes: stat.size,
-        updatedAt: meta?.updatedAt || stat.mtime.toISOString(),
+        updatedAt: new Date(Math.max(stat.mtimeMs, Date.parse(meta?.updatedAt || "") || 0)).toISOString(),
         fileUrl: `/api/workbuddy/file?name=${encodeURIComponent(entry.name)}&t=${Math.round(stat.mtimeMs)}`,
         projectId: meta?.projectId,
+        jobId: meta?.jobId,
         markdown: cached.markdown,
         sections: cached.sections,
         slides: cached.slides,

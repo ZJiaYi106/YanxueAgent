@@ -1,4 +1,4 @@
-import { AppSettings, MemoryItem, Project } from "@/types/project";
+import { AppSettings, effectiveTheme, MemoryItem, Project } from "@/types/project";
 
 export function buildProjectMemories(
   project: Project,
@@ -43,7 +43,7 @@ export function buildProjectMemories(
         学段年级: project.form.grades.join("、") || "未填",
         师生规模: `${project.form.studentCount || 0}生 + ${project.form.teacherCount || 0}师`,
         起止路线: `${project.form.departure || "?"} → ${project.form.destination || "?"} (${project.form.days || 0}天)`,
-        课程主线: project.form.courseTheme || "未选",
+        课程主线: effectiveTheme(project.form) || "未选",
         预算标准:
           project.form.budgetAmount > 0
             ? `${project.form.budgetType === "per_person" ? "人均" : "总额"} ¥${project.form.budgetAmount}`
@@ -187,7 +187,7 @@ export function extractPreferencesFromArchivedProject(project: Project, existing
       value: {
         学段年级: project.form.grades.join("、") || "待定",
         常用路线: `${project.form.departure || "-"} → ${dest || "-"}（${project.form.days || 1}天）`,
-        课程偏好: project.form.courseTheme || "未选",
+        课程偏好: effectiveTheme(project.form) || "未选",
         老师免餐免票: `餐${project.form.teacherFreeMeal ? "免" : "计"} / 票${project.form.teacherFreeTicket ? "免" : "计"} / 车${project.form.teacherFreeTransport ? "免" : "计"}`,
       },
       sourceProjectId: project.id,

@@ -3,6 +3,7 @@ import {
   DocumentSection,
   Project,
   StudyDocument,
+  effectiveTheme,
 } from "@/types/project";
 import { generateId } from "@/lib/utils";
 import {
@@ -79,7 +80,7 @@ export async function generateProposalSection(params: {
     renderPrompt(PROPOSAL_PROMPT, {
       project_title: params.project.name,
       section_name: secMeta.title,
-      form_json: JSON.stringify(params.project.form),
+      form_json: JSON.stringify({ ...params.project.form, courseTheme: effectiveTheme(params.project.form) }),
       plan_json: JSON.stringify(params.project.plan),
       resource_json: JSON.stringify({
         resources: params.project.resources,
@@ -186,7 +187,7 @@ export async function generateHandbookDocument(params: {
           .join("\n")}`
       : "";
   const handbookFormPayload = allowPriceOrSupplier
-    ? f
+    ? { ...f, courseTheme: effectiveTheme(f) }
     : {
         schoolName: f.schoolName,
         grades: f.grades,
@@ -197,7 +198,7 @@ export async function generateHandbookDocument(params: {
         startDate: f.startDate,
         endDate: f.endDate,
         days: f.days,
-        courseTheme: f.courseTheme,
+        courseTheme: effectiveTheme(f),
         customTheme: f.customTheme,
         accommodation: f.accommodation,
         transport: f.transport,

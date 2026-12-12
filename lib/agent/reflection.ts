@@ -5,14 +5,14 @@ import {
   ReviewIssue,
   ReviewReport,
   StepId,
-  isTeacherFreeMeal,
-  isTeacherFreeTicket,
 } from "@/types/project";
 import { ReflectionLLMOutputSchema } from "@/types/schemas";
 import { generateId } from "@/lib/utils";
 import { PROPOSAL_SECTIONS, REFLECTION_PROMPT, renderPrompt, SYSTEM_PROMPT } from "./prompts";
 import { callLLMJson, LLMRuntimeConfig, resolveLLMConfig } from "./llm";
-import { computeBudgetSheet } from "./tools/calcBudget";
+import { rebuildBudget, requiresLodging } from "./tools/calcBudget";
+import { computeMissingRequiredFields } from "./intake";
+import { reviewVersions } from "./reviewVersion";
 import { inspectProjectWorkBuddyArtifacts } from "@/lib/workbuddy/artifactExportBridge";
 
 /**
@@ -21,11 +21,22 @@ import { inspectProjectWorkBuddyArtifacts } from "@/lib/workbuddy/artifactExport
 export function runHardRuleChecks(project: Project, settings: AppSettings): ReviewIssue[] {
   const issues: ReviewIssue[] = [];
   const f = project.form;
-  const isPrimary = f.grades.some((g) => g.includes("小学"));
+  const isPrimary = f.grades?.some((g) => g.includes("小学"));
   const maxRatio = isPrimary ? settings.primaryRatio || 15 : settings.middleRatio || 20;
 
   // 1. 安全校验：师生比
-  if (f.studentCount > 0 && f.teacherCount > 0) {
+  const missing = computeMissingRequiredFields(f).filter(k => !["studentCount", "teacherCount"].includes(k));
+  if (missing.length) issues.push({
+    id: generateId("iss_required"), dimension: "完整性", level: "error", location: "Step1 项目需求",
+    problem: `尚有 ${missing.length} 项必填需求未提供。`, fix: "请在第一步补齐标记为必填的字段。", autoFixable: false, source: "rule",
+  });
+  if (![f.studentCount, f.teacherCount].every(n => Number.isInteger(n) && n > 0)) {
+    issues.push({
+      id: generateId("iss_counts"), dimension: "安全", level: "error", location: "Step1 师生人数",
+      problem: "学生或带队教师人数缺失或无效，无法核验安全配比。", fix: "请填写实际学生和带队教师人数（正整数）。",
+      autoFixable: false, source: "rule",
+    });
+  } else {
     const actualRatio = f.studentCount / f.teacherCount;
     if (actualRatio > maxRatio) {
       const requiredTeachers = Math.ceil(f.studentCount / maxRatio);
@@ -106,13 +117,13 @@ export function runHardRuleChecks(project: Project, settings: AppSettings): Revi
         location: "Step2 行程框架",
         problem: `表单设定出行天数为 ${f.days} 天，但规划清单当前为 ${project.plan.itinerary.length} 天。`,
         fix: "对齐行程框架天数与出行起止日期。",
-        autoFixable: true,
+        autoFixable: false,
         source: "rule",
       });
     }
 
     project.plan.itinerary.forEach((dayItem) => {
-      const dow = new Date(dayItem.date).getDay();
+      const dow = new Date(dayItem.date).getUTCDay();
       if (dow === 1 && /博物院|博物馆|科技馆/.test(dayItem.morning + dayItem.afternoon)) {
         issues.push({
           id: generateId("iss_mon"),
@@ -126,6 +137,41 @@ export function runHardRuleChecks(project: Project, settings: AppSettings): Revi
         });
       }
     });
+
+    // 3.5 一致性校验：多日行程是否过夜 ↔ 预算表是否含住宿费用
+    if (project.budget && f.days >= 2) {
+      const planText = [
+        ...project.plan.itinerary.map((d) => `${d.morning} ${d.afternoon} ${d.evening || ""}`),
+        ...(project.plan.pendingQuestions || []).map(q => q.answer || (q.checked ? q.question : "")),
+      ].join(" ");
+      const itinerarySaysNoLodging = !requiresLodging(f) || /(走读|每日往返|当日往返|未含住宿|不含住宿|不安排住宿|每日返校|当日返回)/.test(planText);
+      const lodgingItems = project.budget.items.filter((it) => /住宿/.test(it.category));
+      const lodgingTotal = lodgingItems.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
+      const hasLodgingRow = lodgingItems.length > 0;
+      if (itinerarySaysNoLodging && lodgingTotal > 0) {
+        issues.push({
+          id: generateId("iss_lodging_conflict"),
+          dimension: "一致性",
+          level: "error",
+          location: "Step2 行程安排 & Step3 住宿保障预算",
+          problem: `行程与住宿预算存在矛盾：规划行程中写明“当日往返/未含住宿”，但预算表仍列有住宿保障${lodgingTotal > 0 ? `（¥${lodgingTotal}）` : ""}。`,
+          fix: "请确认是否过夜；如需住宿请修正行程，如每日往返请将住宿单价或数量归零。",
+          autoFixable: false,
+          source: "rule",
+        });
+      } else if (!itinerarySaysNoLodging && !hasLodgingRow && !/(不住宿|不安排住宿|走读|当日往返)/.test(`${f.accommodation || ""} ${f.remarks || ""}`)) {
+        issues.push({
+          id: generateId("iss_lodging_missing"),
+          dimension: "一致性",
+          level: "warning",
+          location: "Step3 预算测算表",
+          problem: `当前为 ${f.days} 天 ${f.days - 1} 晚行程，但预算表中缺少住宿保障分项。`,
+          fix: "请在 Step3 核对是否需补充住宿保障分项报价。",
+          autoFixable: false,
+          source: "rule",
+        });
+      }
+    }
   }
 
   // 4. 安全要素核查：保险与应急预案
@@ -220,7 +266,7 @@ export function runHardRuleChecks(project: Project, settings: AppSettings): Revi
         location: "七、安全保障预案 / 八、后勤保障",
         problem: `表单登记了特殊需求「${[f.dietaryNeeds, f.specialStudents].filter(Boolean).join("；")}」，方案正文中尚未完整体现针对性措施。`,
         fix: "在安全与后勤章节补充特殊学生一对一包干与专餐留样说明。",
-        autoFixable: true,
+        autoFixable: false,
         source: "rule",
       });
     } else {
@@ -231,7 +277,7 @@ export function runHardRuleChecks(project: Project, settings: AppSettings): Revi
         location: "十、评价体系",
         problem: "当前过程性评价与成果性评价闭环完整，建议增加“行后返校1周内优秀研学海报校园联展”延伸环节。",
         fix: "在《十、评价体系》中增补返校成果联展与跨班分享细则，强化校本课程沉淀。",
-        autoFixable: true,
+        autoFixable: false,
         source: "rule",
       });
     }
@@ -245,6 +291,7 @@ export async function generateFullReviewReport(params: {
   settings: AppSettings;
   config?: LLMRuntimeConfig;
 }): Promise<ReviewReport> {
+  const versions = await reviewVersions(params.project, params.settings);
   const wbArtifacts = await inspectProjectWorkBuddyArtifacts(params.project).catch(() => ({
     proposal: null,
     studentHandbook: null,
@@ -296,6 +343,7 @@ export async function generateFullReviewReport(params: {
       const extraIssues: ReviewIssue[] = llmRes.issues.map((it) => ({
         id: generateId("iss_llm"),
         ...it,
+        autoFixable: false,
         source: "llm" as const,
       }));
       mergedIssues = [...ruleIssues, ...extraIssues.slice(0, 4)];
@@ -318,6 +366,7 @@ export async function generateFullReviewReport(params: {
   };
 
   return {
+    ...versions,
     score,
     passed,
     summary: passed
@@ -378,81 +427,44 @@ export async function applyAutoFixForIssue(params: {
 }): Promise<{ updatedProject: Project; fixNote: string }> {
   const next: Project = JSON.parse(JSON.stringify(params.project));
   const issue = next.review?.issues.find((i) => i.id === params.issueId);
-  if (!issue) {
-    return { updatedProject: next, fixNote: "未找到对应待修复项" };
+  if (!issue?.autoFixable) {
+    return { updatedProject: next, fixNote: "该问题需要人工确认，未更改项目。" };
   }
 
   let fixNote = "";
   const isPrimary = next.form.grades.some((g) => g.includes("小学"));
   const maxRatio = isPrimary ? params.settings.primaryRatio || 15 : params.settings.middleRatio || 20;
 
-  if (issue.dimension === "安全" && issue.problem.includes("师生比")) {
+  if (issue.id.startsWith("iss_bsum") && next.budget) {
+    next.budget = rebuildBudget(next.form, next.budget);
+    fixNote = "已重新计算预算小计和汇总。";
+  } else if (issue.id.startsWith("iss_ratio")) {
     const reqTeachers = Math.ceil(next.form.studentCount / maxRatio);
     next.form.teacherCount = reqTeachers;
-    if (next.budget) {
-      const stuCount = Math.max(1, next.form.studentCount || 1);
-      const headcount = stuCount + reqTeachers;
-      const freeMeal = isTeacherFreeMeal(next.form);
-      const freeTicket = isTeacherFreeTicket(next.form);
-      const freeTrans = Boolean(next.form.teacherFreeTransport);
-      const userBudgetTotal =
-        next.form.budgetType === "per_person"
-          ? next.form.budgetAmount * stuCount
-          : next.form.budgetAmount;
-      next.budget = computeBudgetSheet({
-        items: next.budget.items
-          .filter((i) => !i.name.includes("管理费") && !i.name.includes("不可预见") && !i.name.includes("税费"))
-          .map((it) => {
-            if (it.category.includes("门票") || it.category.includes("基地")) {
-              return { ...it, quantity: freeTicket ? stuCount : headcount };
-            }
-            if (it.category.includes("餐饮")) {
-              return { ...it, quantity: freeMeal ? stuCount : headcount };
-            }
-            if (it.category.includes("交通")) {
-              return { ...it, quantity: freeTrans ? stuCount : headcount };
-            }
-            return {
-              ...it,
-              quantity: it.unit === "人" || it.unit === "套" ? headcount : it.quantity,
-            };
-          }),
-        headcount,
-        billingHeadcount: stuCount,
-        userBudget: userBudgetTotal,
-      });
-    }
+    next.missingFields = computeMissingRequiredFields(next.form);
+    if (next.budget) next.budget = rebuildBudget(next.form, next.budget, params.project.form);
     fixNote = `已自动将带队教师人数调整为 ${reqTeachers} 人（满足 1:${maxRatio} 安全标准），并同步重算预算表。`;
   } else if (issue.dimension === "预算" && next.budget && next.budget.diff > 0) {
     fixNote = "预算超支需依据供应商真实报价手动调整，系统不自动伪造降价单价；请前往 Step3 修改对应项目单价。";
   } else if (issue.dimension === "时间" && next.plan) {
     next.plan.itinerary.forEach((d) => {
-      const dow = new Date(d.date).getDay();
+      const dow = new Date(d.date).getUTCDay();
       if (dow === 1 && /博物院|博物馆|科技馆/.test(d.morning + d.afternoon)) {
         d.morning = d.morning.replace(/博物院|博物馆|科技馆/g, "高校科创营地/户外研学实践基地（避开周一闭馆）");
         d.afternoon = d.afternoon.replace(/博物院|博物馆|科技馆/g, "非遗手作实训基地专场课");
         d.highlighted = true;
       }
     });
-    next.form.days = next.plan.itinerary.length;
-    fixNote = "已自动调整周一闭馆场馆排期并对齐行程天数，消除场馆吃闭门羹风险。";
+    fixNote = "已调整周一场馆排期，请确认备选场地。";
   } else if (issue.dimension === "完整性" || issue.location.includes("研学方案")) {
     const filled = await params.generateAllProposalFn(next);
     Object.assign(next, filled);
     if (next.proposal) next.proposal.isStale = false;
     fixNote = "已自动补全并同步更新《研学方案》全部11个章节正文。";
-  } else if (next.proposal) {
-    const evalSec = next.proposal.sections.find((s) => s.key === "evaluation") || next.proposal.sections[next.proposal.sections.length - 1];
-    if (evalSec) {
-      evalSec.content += `\n\n> **【质检优化增补】** ${issue.fix}`;
-      next.proposal.fullMarkdown =
-        `# ${next.proposal.title}\n\n` + next.proposal.sections.map((s) => s.content).join("\n\n---\n\n");
-      next.proposal.isStale = false;
-    }
-    fixNote = `已根据质检建议在对应章节增补完善：「${issue.fix}」。`;
   } else {
-    fixNote = `已完成定向修正：「${issue.fix}」。`;
+    fixNote = "该问题需要人工确认，未更改项目。";
   }
 
+  if (JSON.stringify(next) === JSON.stringify(params.project)) fixNote = "未更改项目，请人工核对该问题。";
   return { updatedProject: next, fixNote };
 }

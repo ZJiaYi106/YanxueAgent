@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IntakeForm } from "@/types/project";
+import { effectiveTheme, IntakeForm } from "@/types/project";
 import { IntakeExtractionSchema } from "@/types/schemas";
 import { INTAKE_PROMPT, renderPrompt } from "./prompts";
 import { callLLMJson, LLMRuntimeConfig, resolveLLMConfig } from "./llm";
@@ -44,7 +44,7 @@ export function computeMissingRequiredFields(form: Partial<IntakeForm>): string[
   if (!form.destination?.trim()) missing.push("destination");
   if (!form.startDate?.trim()) missing.push("startDate");
   if (!form.endDate?.trim()) missing.push("endDate");
-  if (!form.courseTheme?.trim()) missing.push("courseTheme");
+  if (!form.courseTheme || !effectiveTheme({ courseTheme: form.courseTheme, customTheme: form.customTheme })) missing.push("courseTheme");
   if (!form.budgetAmount || form.budgetAmount <= 0) missing.push("budgetAmount");
   return missing;
 }
@@ -270,18 +270,35 @@ function heuristicExtractIntake(message: string, currentForm: IntakeForm, todayS
     [/保险/, "保险"],
     [/物料|道具/, "物料"],
   ];
-  const basisOf = (cat: string): "per_person" | "flat" | "per_unit" =>
-    /门票|基地|餐饮|保险|交通/.test(cat) ? "per_person" : /讲师|教官|导师|教练/.test(cat) ? "flat" : "per_unit";
-  const quotes: Array<{ category: string; unitPrice: number; pricingBasis: "per_person" | "flat" | "per_unit" }> = [];
+  const basisOf = (
+    cat: string,
+    snippet: string
+  ): "per_person" | "per_person_meal" | "per_day" | "flat" | "per_unit" => {
+    if (/餐饮/.test(cat)) {
+      return /(?:每餐|\/餐|餐标)/.test(snippet) ? "per_person_meal" : "per_person";
+    }
+    if (/讲师|教官|导师|教练/.test(cat)) {
+      return /(?:每天|一天|\/天|每日|按天)/.test(snippet) ? "per_day" : "flat";
+    }
+    if (/门票|基地|保险|交通/.test(cat)) return "per_person";
+    return "per_unit";
+  };
+  const quotes: Array<{
+    category: string;
+    unitPrice: number;
+    pricingBasis: "per_person" | "per_person_meal" | "per_day" | "flat" | "per_unit";
+  }> = [];
   for (const [catRe, cat] of quoteCategoryPatterns) {
-    // 「门票每人135」「门票按135元算」「门票135元/人」——要求带「每人/每X」或「元/块」单位，避免误吞天数人数
+    // 「门票每人135」「餐饮每人每餐40元」「讲师每天1200元」——要求带「每X」或「元/块」单位，避免误吞天数人数
+    const category = `(?:${catRe.source})`;
+    const suffix = "(?:\\s*(?:/|每)\\s*(?:人[·/]?)?(?:人|餐|天|晚|间|套|份|辆))?";
     const m =
-      text.match(new RegExp(catRe.source + "[^，。；,;\\d]{0,6}?每(?:人|天|晚|间|套|份)[^，。；,;\\d]{0,4}?(\\d+(?:\\.\\d+)?)\\s*(?:元|块)?")) ||
-      text.match(new RegExp(catRe.source + "[^，。；,;\\d]{0,6}?(\\d+(?:\\.\\d+)?)\\s*(?:元|块)"));
+      text.match(new RegExp(category + "[^，。；,;\\d]{0,8}?(?:每人)?每(?:人|餐|天|晚|间|套|份|辆)[^，。；,;\\d]{0,4}?(\\d+(?:\\.\\d+)?)\\s*(?:元|块)?" + suffix)) ||
+      text.match(new RegExp(category + "[^，。；,;\\d]{0,6}?(\\d+(?:\\.\\d+)?)\\s*(?:元|块)" + suffix));
     if (m) {
       const val = parseFloat(m[1]);
       if (val > 0 && !quotes.some((q) => q.category === cat)) {
-        quotes.push({ category: cat, unitPrice: val, pricingBasis: basisOf(cat) });
+        quotes.push({ category: cat, unitPrice: val, pricingBasis: basisOf(cat, m[0]) });
       }
     }
   }
@@ -360,7 +377,7 @@ function normalizeDate(raw: string): string {
 
 function addDaysToIso(iso: string, addDays: number): string {
   const d = new Date(iso);
-  d.setDate(d.getDate() + addDays);
+  d.setUTCDate(d.getUTCDate() + addDays);
   return d.toISOString().slice(0, 10);
 }
 

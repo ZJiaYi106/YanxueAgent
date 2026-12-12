@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "allowJs": true,
     "target": "es2021",
     "module": "commonjs",
     "moduleResolution": "node",
@@ -10,5 +11,5 @@
     "baseUrl": "..",
     "paths": { "@/*": ["./*"] }
   },
-  "include": ["../lib/workbuddy/pptxXmlSurgicalEditor.ts"]
+  "include": ["../lib/workbuddy/pptxXmlSurgicalEditor.ts", "../lib/workbuddy/pptxSlideDeleter.ts"]
 }

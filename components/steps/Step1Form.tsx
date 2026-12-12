@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { GRADE_OPTIONS, IntakeForm } from "@/types/project";
 import { IntakeFormSchema } from "@/types/schemas";
-import { useProjectStore } from "@/lib/store/projectStore";
+import { beginProjectRequest, useProjectStore } from "@/lib/store/projectStore";
 import { calcDaysBetween } from "@/lib/utils";
 import { SmoothCollapse } from "@/components/ui/SmoothCollapse";
 import { SpotlightCard } from "@/components/ui/spotlight-card";
@@ -127,6 +127,8 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    flushPendingFormPatch();
+    const request = beginProjectRequest("import");
     setImportingFile(true);
     setImportFeedback(null);
     try {
@@ -139,6 +141,7 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
         body: fd,
       });
       const data = await res.json();
+      if (!request.current() || Object.keys(pendingPatchRef.current).length) return;
       if (!res.ok) {
         throw new Error(data.error || "需求文件解析失败");
       }
@@ -155,12 +158,13 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
         });
       }
     } catch (err: unknown) {
+      if (!request.current()) return;
       setImportFeedback({
         ok: false,
         text: err instanceof Error ? err.message : "需求文件解析异常",
       });
     } finally {
-      setImportingFile(false);
+      if (request.latest()) setImportingFile(false);
     }
   };
 
@@ -190,9 +194,10 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
     const patch = pendingPatchRef.current;
     if (Object.keys(patch).length === 0) return;
     pendingPatchRef.current = {};
+    if (projectId !== useProjectStore.getState().currentProjectId) return;
     selfMutatingCountRef.current += 1;
     updateForm(patch);
-  }, [updateForm]);
+  }, [updateForm, projectId]);
 
   useEffect(() => {
     return () => {
@@ -206,6 +211,8 @@ export function Step1Form({ onStartPlan, loadingPlan }: Step1FormProps) {
     const switchedProject = prevProjectIdRef.current !== projectId;
     prevProjectIdRef.current = projectId;
     if (switchedProject) {
+      setImportingFile(false);
+      setImportFeedback(null);
       if (syncTimerRef.current) {
         clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;

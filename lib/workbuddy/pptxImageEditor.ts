@@ -201,8 +201,7 @@ export async function regeneratePptxSlideImage(params: {
     throw new Error(`文件「${targetFile.fileName}」中未检测到有效幻灯片。`);
   }
 
-  const resolvedSlideIdx =
-    slideNumber === -1 ? totalSlides : Math.max(1, Math.min(totalSlides, slideNumber));
+  const resolvedSlideIdx = slideNumber === -1 ? totalSlides : slideNumber;
 
   const targetSlidePart = slideParts[resolvedSlideIdx - 1];
   if (!targetSlidePart) {
@@ -259,16 +258,6 @@ export async function regeneratePptxSlideImage(params: {
       updatedAt: restored.updatedAt,
       restoredPosterLayout: true,
     };
-  }
-
-  // 修改图片/遮罩前自动备份快照
-  if (origSlideXmlForCheck) {
-    await backupSlideSnapshot({
-      fileName: targetFile.fileName,
-      slideIndex: resolvedSlideIdx,
-      slideXml: origSlideXmlForCheck,
-      relsXml,
-    });
   }
 
   if (imageCandidates.length === 0) {
@@ -392,32 +381,12 @@ export async function regeneratePptxSlideImage(params: {
     throw new Error("新生成的图片体积异常，已中止替换以保护原 PPT 文件。");
   }
 
-  // 检查该 media 文件是否被其他幻灯片共享；若共享则新增独立文件名并仅改本页 rels
-  let sharedByOtherSlide = false;
-  for (let i = 1; i <= totalSlides; i++) {
-    if (i === resolvedSlideIdx) continue;
-    const otherPart = slideParts[i - 1];
-    const otherRels = otherPart ? zip.files[otherPart.relsPath] : undefined;
-    if (!otherRels) continue;
-    const otherXml = await otherRels.async("string");
-    if (otherXml.includes(`../media/${targetMediaName}`)) {
-      sharedByOtherSlide = true;
-      break;
-    }
-  }
-
-  let finalMediaName = targetMediaName;
-  if (sharedByOtherSlide || !targetMediaName.toLowerCase().endsWith(".png")) {
-    finalMediaName = `image-regen-s${resolvedSlideIdx}-${Date.now()}.png`;
-    zip.file(`ppt/media/${finalMediaName}`, newPngBuffer);
-    const updatedRelsXml = relsXml.replace(
-      `Target="../media/${targetMediaName}"`,
-      `Target="../media/${finalMediaName}"`
-    );
-    zip.file(relsPath, updatedRelsXml);
-  } else {
-    zip.file(`ppt/media/${targetMediaName}`, newPngBuffer);
-  }
+  // 不覆写旧图片，否则恢复关系文件也无法找回原图。
+  const finalMediaName = `image-regen-s${resolvedSlideIdx}-${Date.now()}.png`;
+  const updatedRelsXml = relsXml.replace(`Target="../media/${targetMediaName}"`, `Target="../media/${finalMediaName}"`);
+  if (updatedRelsXml === relsXml) throw new Error("找不到可替换的图片关系");
+  zip.file(`ppt/media/${finalMediaName}`, newPngBuffer);
+  zip.file(relsPath, updatedRelsXml);
 
   // 若是封面页（P1）或封底页（末页）且用户明确指定了色彩风格（如蓝色科技/中国红），同步协调深色半透明遮罩与强调色条！
   if ((isCoverSlide || isEndingSlide) && colorSpec.matched && zip.files[slideXmlPath]) {
@@ -436,6 +405,10 @@ export async function regeneratePptxSlideImage(params: {
     }
   }
 
+  await backupSlideSnapshot({
+    fileName: targetFile.fileName, slideIndex: resolvedSlideIdx, slideXml: origSlideXmlForCheck, relsXml,
+    editedZip: zip, part: targetSlidePart,
+  });
   const outBuf = await zip.generateAsync({
     type: "nodebuffer",
     compression: "DEFLATE",
@@ -479,22 +452,13 @@ export async function regenerateMultiplePptxSlideImages(params: {
   const seenResolved = new Set<number>();
 
   let targets = params.slideNumbers;
-  if (params.slideNumbers.some((n) => n === -2 || n === -3)) {
-    try {
-      const targetFile = await findTargetPptxFileForProject(
-        params.project,
-        params.styleInstruction,
-        params.preferredFileName
-      );
-      if (targetFile) {
-        const zip = await JSZip.loadAsync(await fs.readFile(targetFile.fullPath));
-        const total = (await getOrderedSlideParts(zip)).length || 8;
-        targets = resolveSlideIndices(params.slideNumbers, total);
-      }
-    } catch {
-      // fallback
-    }
+  if (targets.length > 1 || targets.some(n => n < 0)) {
+    const targetFile = await findTargetPptxFileForProject(params.project, params.styleInstruction, params.preferredFileName);
+    if (!targetFile) throw new Error("未找到目标文稿");
+    const zip = await JSZip.loadAsync(await fs.readFile(targetFile.fullPath));
+    targets = resolveSlideIndices(params.slideNumbers, (await getOrderedSlideParts(zip)).length);
   }
+  if (!targets.length) throw new Error("目标页码超出范围");
 
   for (const rawNum of targets) {
     const res = await regeneratePptxSlideImage({

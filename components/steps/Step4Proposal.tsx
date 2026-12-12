@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { SpotlightCard } from "@/components/ui/spotlight-card";
 import { Badge } from "@/components/ui/badge";
-import { ExportDocFormat, PageLayoutMode } from "@/types/project";
+import { effectiveTheme, ExportDocFormat, PageLayoutMode } from "@/types/project";
 import { pageLayoutLabel } from "@/lib/export/pageLayout";
 import { WorkBuddyArtifact, WorkBuddyDispatchJob, WorkBuddyDispatchTarget, WorkBuddySlideFocusRequest } from "@/types/workbuddy";
 import { useProjectStore } from "@/lib/store/projectStore";
@@ -87,7 +87,7 @@ export function Step4Proposal({
   const proposal = useProjectStore((s) => s.getCurrentProject().proposal);
   const exportPreferences = useProjectStore((s) => s.getCurrentProject().exportPreferences);
   const destination = useProjectStore((s) => s.getCurrentProject().form.destination);
-  const courseTheme = useProjectStore((s) => s.getCurrentProject().form.courseTheme);
+  const courseTheme = useProjectStore((s) => effectiveTheme(s.getCurrentProject().form));
   const formDays = useProjectStore((s) => s.getCurrentProject().form.days);
   const itineraryLen = useProjectStore((s) => s.getCurrentProject().plan?.itinerary.length || 0);
   const ragBaseUrl = useProjectStore((s) => s.settings.ragBaseUrl);

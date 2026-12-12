@@ -234,6 +234,8 @@ export interface ResourceSelection {
 }
 
 export interface BudgetItem {
+  quantityBasis?: "people" | "nights" | "meals" | "days" | "manual";
+  multiplier?: number;
   id: string;
   category: string;
   name: string;
@@ -293,6 +295,8 @@ export interface ReviewIssue {
 }
 
 export interface ReviewReport {
+  inputVersion?: string;
+  artifactsVersion?: string;
   score: number;
   passed: boolean;
   summary: string;
@@ -400,6 +404,10 @@ export interface ExportPreferences {
   proposalStructureOverrideUpdatedAt?: string;
 }
 
+export function effectiveTheme(form: Pick<IntakeForm, "courseTheme" | "customTheme">): string {
+  return (form.courseTheme === "其它" ? form.customTheme : form.courseTheme)?.trim() || "";
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -423,7 +431,7 @@ export interface Project {
   /** 对话中给出但预算表尚未生成、待自动应用的分项单价（生成预算表时写入对应行后清空） */
   pendingPriceQuotes?: Array<{ category: string; unitPrice: number }>;
   /** 对话中给出但预算表尚未生成、待自动应用的数量指令 */
-  pendingQuantityAdjustments?: Array<{ category: string; quantity: number; unit?: string | null }>;
+  pendingQuantityAdjustments?: Array<{ category: string; quantity: number; unit?: string | null; quantityBasis?: BudgetItem["quantityBasis"]; multiplier?: number }>;
   /** 对话中指定但供应商库尚未生成、待自动应用的供应商选用指令 */
   pendingSupplierDirectives?: Array<{ category: string; supplierName: string }>;
   review: ReviewReport | null;

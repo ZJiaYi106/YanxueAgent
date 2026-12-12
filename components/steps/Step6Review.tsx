@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { ExportDocFormat } from "@/types/project";
 import { WorkBuddyArtifact } from "@/types/workbuddy";
+import { artifactBelongsToProject } from "@/lib/workbuddy/artifactMatch";
 import { ExportApiFormat } from "@/app/api/export/route";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { FormatOptionsBar } from "./FormatOptionsBar";
@@ -85,19 +86,8 @@ export function Step6Review({
     updateExportPreferences({ [target]: next });
   };
 
-  // 同步识别收件箱中已通过 WorkBuddy 真实生成的成品文件（彻底消除“明明生成了却显示未生成”的割裂！）
-  const matchesCurrentProject = (art: WorkBuddyArtifact) => {
-    const fn = art.fileName.toLowerCase();
-    const pName = (project.name || "").trim().toLowerCase();
-    const school = (project.form.schoolName || "").trim().toLowerCase();
-    const dest = (project.form.destination || "").trim().toLowerCase();
-    return Boolean((pName && fn.includes(pName)) || (school && fn.includes(school)) || (dest && fn.includes(dest)));
-  };
-
   const pickArtifactsForTarget = (target: "proposal" | "handbook_student" | "handbook_teacher") => {
-    const byTarget = workBuddyArtifacts.filter((a) => a.target === target);
-    const matched = byTarget.filter(matchesCurrentProject);
-    return matched.length > 0 ? matched : byTarget;
+    return workBuddyArtifacts.filter((a) => a.target === target && artifactBelongsToProject(a, project));
   };
 
   const proposalWbArtifacts = pickArtifactsForTarget("proposal");

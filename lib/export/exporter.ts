@@ -1,3 +1,4 @@
+import { reviewVersions } from "@/lib/agent/reviewVersion";
 import {
   AlignmentType,
   BorderStyle,
@@ -34,6 +35,7 @@ import {
   PageLayoutMode,
   Project,
   StudyDocument,
+  effectiveTheme,
   isTeacherFreeMeal,
   isTeacherFreeTicket,
 } from "@/types/project";
@@ -762,7 +764,7 @@ export async function buildStudyDocumentPptx(params: {
 
     // P2: 课程背景与项目概览
     const bgSlide = pptx.addSlide();
-    addChrome(bgSlide, `课程背景与研学主线 · ${f.destination || "目的地"}${f.courseTheme || "主题"}研学`);
+    addChrome(bgSlide, `课程背景与研学主线 · ${f.destination || "目的地"}${effectiveTheme(f) || "主题"}研学`);
     bgSlide.addShape(pptx.ShapeType.roundRect, {
       x: 0.55,
       y: 1.05,
@@ -1304,6 +1306,8 @@ export function buildStudyDocumentMarkdown(params: {
 /**
  * 一键打包全部交付物为 ZIP Buffer（严格按用户在方案/手册中勾选的 Word / PPT / Markdown 格式打包）
  */
+export class MissingDeliverableError extends Error {}
+
 export async function buildProjectAllZipBuffer(project: Project, settings: AppSettings): Promise<Buffer> {
   const zip = new JSZip();
   const safeName = (project.name || "研学项目").replace(/[\\/:*?"<>|]/g, "_");
@@ -1318,6 +1322,13 @@ export async function buildProjectAllZipBuffer(project: Project, settings: AppSe
   const proposalLayout = project.exportPreferences?.proposalPageLayout || "landscape_16_9";
   const handbookLayout = project.exportPreferences?.handbookPageLayout || "portrait_a4";
   let addedVectorPrintMaster = false;
+  const missing: string[] = [];
+  const verify = (prefix: string, label: string, formats: ExportDocFormat[]) => {
+    const files = Object.keys(zip.files).filter(name => name.startsWith(prefix));
+    for (const fmt of formats) {
+      if (!files.some(name => name.toLowerCase().endsWith(`.${fmt}`))) missing.push(`${label} ${fmt.toUpperCase()}`);
+    }
+  };
 
   // 1. 研学方案：优先打包 WorkBuddy 精排真实原文件，缺失时按结构化文档生成
   if (propFormats.length > 0) {
@@ -1378,6 +1389,7 @@ export async function buildProjectAllZipBuffer(project: Project, settings: AppSe
     }
   }
 
+  verify("01_", "研学方案", propFormats);
   // 2. 研学手册（学生版 & 教师版）：优先打包 WorkBuddy 真实精排原文件
   if (hbFormats.length > 0) {
     const wbStuAny = await findBestWorkBuddyArtifact({ project, target: "handbook_student" });
@@ -1547,12 +1559,21 @@ export async function buildProjectAllZipBuffer(project: Project, settings: AppSe
         }
       }
     }
+    const mode = project.handbooks.selectedMode;
+    const expectStudent = stuDoc || wbStuAny || mode === "both" || mode === "student";
+    const expectTeacher = teaDoc || wbTeaAny || mode === "both" || mode === "teacher";
+    if (expectStudent) verify("02_", "学生版手册", hbFormats);
+    if (expectTeacher) verify("03_", "教师版手册", hbFormats);
+    if (!expectStudent && !expectTeacher) missing.push(...hbFormats.map(fmt => `研学手册 ${fmt.toUpperCase()}`));
   }
+  if (missing.length) throw new MissingDeliverableError(`缺少交付文件：${missing.join("、")}。请先生成对应成品，或取消勾选缺少的格式。`);
 
   const xlsxBuf = buildBudgetExcelBuffer(project, settings);
   zip.file(`04_${safeName}_费用预算核算表.xlsx`, xlsxBuf);
 
-  if (project.review) {
+  const versions = project.review ? await reviewVersions(project, settings) : null;
+  if (project.review && versions && project.review.inputVersion === versions.inputVersion &&
+      project.review.artifactsVersion === versions.artifactsVersion) {
     const reportMd = [
       `# 《${project.name}》Reflection 质检校验报告`,
       `- 校验时间：${project.review.checkedAt}`,

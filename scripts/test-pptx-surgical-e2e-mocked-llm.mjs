@@ -27,81 +27,70 @@ Module._resolveFilename = function (request, parent, isMain, options) {
 
 const JSZip = require("jszip");
 const llm = require(path.join(buildRoot, "lib/agent/llm.js"));
-// 关键：强制模拟“大模型理解了，但只汇报、不输出任何执行指令”的最坏情况。
-llm.callLLMJson = async () => ({ changeSummary: "模型声称已新增，但完全没有输出任何执行指令" });
-
-const {
-  surgicalEditPptxSlideXml,
-  parseSpTreeDirectElements,
-} = require(path.join(buildRoot, "lib/workbuddy/pptxXmlSurgicalEditor.js"));
-
-const sourcePptx = path.join(root, "workbuddy-sync/inbox/天津市南开高级中学天开学校赴天津红色教育1日研学_研学手册.pptx");
-const fixtureXml = fs.readFileSync(path.join(root, "scripts/fixtures/pptx-slide11-before-phone.xml"), "utf8");
-const fileName = "天津市南开高级中学天开学校赴天津红色教育1日研学_研学手册.pptx";
-
-let passed = 0;
-let failed = 0;
-function assert(cond, msg) {
-  if (!cond) throw new Error(msg);
+const assert = require("node:assert/strict");
+const Pptx = require("pptxgenjs");
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pptx-surgical-e2e-"));
+process.env.WORKBUDDY_SYNC_DIR = path.join(tmpRoot, "sync");
+process.chdir(tmpRoot);
+global.fetch = async () => { throw new Error("E2E 禁止网络调用"); };
+const jobs = require("@/lib/workbuddy/jobs");
+jobs.detectWorkBuddyCli = async () => ({ available: false });
+const { getOrderedSlideParts } = require("@/lib/workbuddy/pptxSlideOrder");
+const { stampWorkBuddyArtifactsProject } = require("@/lib/workbuddy/bridge");
+const { deletePptxSlidesFromProject } = require("@/lib/workbuddy/pptxSlideDeleter");
+const { surgicalEditPptxSlideXml, restoreSlideFromBackup } = require("@/lib/workbuddy/pptxXmlSurgicalEditor");
+const project = { id: "e2e", name: "合成项目", form: {}, messages: [], currentStep: 5 };
+const fileName = "合成项目_研学手册.pptx";
+const params = { project, preferredFileName: fileName };
+await jobs.ensureWorkBuddyDirs();
+const filePath = path.join(jobs.getWorkBuddyPaths().inboxDir, fileName);
+const ppt = new Pptx();
+for (const text of ["A", "B", "C"]) ppt.addSlide().addText(text, { x: 1, y: 1, w: 2, h: 1 });
+fs.writeFileSync(filePath, await ppt.write({ outputType: "nodebuffer" }));
+await stampWorkBuddyArtifactsProject([fileName], project.id);
+async function pages() {
+  const zip = await JSZip.loadAsync(fs.readFileSync(filePath));
+  return Promise.all((await getOrderedSlideParts(zip)).map(async part => ({
+    xml: await zip.file(part.slidePath).async("string"), rels: await zip.file(part.relsPath).async("string"),
+  })));
 }
-async function runE2E(name, instruction, expectedText, expectKind) {
-  try {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pptx-surgical-e2e-"));
-    process.env.WORKBUDDY_SYNC_DIR = path.join(tmpRoot, "sync");
-    fs.mkdirSync(path.join(process.env.WORKBUDDY_SYNC_DIR, "inbox"), { recursive: true });
-    const target = path.join(process.env.WORKBUDDY_SYNC_DIR, "inbox", fileName);
-
-    const zip = await JSZip.loadAsync(fs.readFileSync(sourcePptx));
-    zip.file("ppt/slides/slide11.xml", fixtureXml);
-    const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-    fs.writeFileSync(target, buf);
-
-    const project = {
-      name: "天津市南开高级中学天开学校赴天津红色教育1日研学",
-      currentStep: 5,
-      userDirectives: [],
-      form: { schoolName: "天津市南开高级中学天开学校", departure: "天津", destination: "天津", days: 1, courseTheme: "红色教育" },
-    };
-    const result = await surgicalEditPptxSlideXml({
-      project,
-      slideNumber: 11,
-      instruction,
-      llmConfig: { baseUrl: "http://mock.local", apiKey: "mock", model: "mock" },
-    });
-
-    const outZip = await JSZip.loadAsync(fs.readFileSync(target));
-    const outXml = await outZip.file("ppt/slides/slide11.xml").async("string");
-    const outElements = parseSpTreeDirectElements(outXml).elements;
-    assert(outXml.includes(expectedText), `目标文字 ${expectedText} 未真实写入`);
-    if (expectKind === "duplicate") assert(result.duplicatedCount >= 2, `应复制新增至少2个元素，实际${result.duplicatedCount}`);
-    if (expectKind === "primitive") assert(result.primitiveAddedCount >= 1, `应原生新增至少1个元素，实际${result.primitiveAddedCount}`);
-    assert(outElements.length > parseSpTreeDirectElements(fixtureXml).elements.length, "元素数量没有真实增加");
-    passed += 1;
-    console.log(`✓ E2E-${passed} ${name}（duplicate=${result.duplicatedCount}, primitive=${result.primitiveAddedCount}, moved=${result.movedCount}）`);
-  } catch (err) {
-    failed += 1;
-    console.error(`✗ ${name}: ${err?.message || err}`);
-  }
+const before = await pages();
+const edit = (text, slideNumber) => surgicalEditPptxSlideXml({
+  ...params, slideNumber, instruction: '在页面中新增“' + text + '”',
+  llmConfig: { baseUrl: "http://mock.local", apiKey: "mock", model: "mock" },
+});
+let calls;
+function simulate(text, emptyResponses) {
+  calls = 0;
+  llm.callLLMJson = async ({ schema }) => schema.parse(++calls <= emptyResponses
+    ? { changeSummary: "仅声称已执行" }
+    : { changeSummary: "新增文本", expectedAddedTexts: [text], addPrimitiveElements: [
+        { kind: "text", text, x: 2, y: 3, w: 2, h: 0.4, fontSizePt: 12 },
+      ] });
 }
+simulate("手机", 2);
+const original = fs.readFileSync(filePath);
+await assert.rejects(edit("手机", 2), /两次均未输出/);
+assert.equal(calls, 2);
+assert.deepEqual(fs.readFileSync(filePath), original);
+console.log("PASS E2E 连续空补丁拒写，原文稿字节未变");
 
-await runE2E(
-  "模型零操作时仍真实新增手机勾选项",
-  "在第11页底部「离场检查」清单中再新增一个“手机”勾选项",
-  "手机",
-  "duplicate"
-);
-await runE2E(
-  "模型零操作时仍真实新增中英文混合 iPad",
-  "在离场检查清单中再新增一个 iPad",
-  "iPad",
-  "duplicate"
-);
-await runE2E(
-  "模型零操作时仍真实创建非清单原生文本",
-  "在页面中添加一句“座右铭”",
-  "座右铭",
-  "primitive"
-);
+simulate("iPad", 1);
+assert.equal((await edit("iPad", 2)).primitiveAddedCount, 1);
+assert.equal(calls, 2);
+assert.match((await pages())[1].xml, /iPad/);
+console.log("PASS E2E 模型重试后写入真实新增元素");
 
-console.log(`\nE2E 结果：${passed} 通过，${failed} 失败`);
-if (failed) process.exit(1);
+await deletePptxSlidesFromProject({ ...params, slideNumbers: [1] });
+await assert.rejects(restoreSlideFromBackup({ ...params, slideNumber: 2 }), /快照/);
+await restoreSlideFromBackup({ ...params, slideNumber: 1 });
+assert.deepEqual(await pages(), before.slice(1));
+console.log("PASS E2E 删页后拒绝错页恢复，原页换位后可恢复，关系文件不变");
+
+simulate("座右铭", 0);
+await edit("座右铭", 2);
+assert.equal(calls, 1);
+const edited = await pages();
+assert.match(edited[1].xml, /座右铭/);
+assert.deepEqual(edited[0], before[1]);
+console.log("PASS E2E 按实际放映顺序写入，其他页面不变");

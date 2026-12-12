@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
+import { createHash } from "crypto";
 import JSZip from "jszip";
 import { z } from "zod";
 import { ChatMessage, Project } from "@/types/project";
@@ -7,7 +8,7 @@ import { callLLMJson, LLMRuntimeConfig, resolveLLMConfig } from "@/lib/agent/llm
 import { getWorkBuddyPaths } from "./jobs";
 import { invalidateWorkBuddySnapshotCache } from "./bridge";
 import { findTargetPptxFileForProject } from "./pptxTargetFinder";
-import { getOrderedSlideParts } from "./pptxSlideOrder";
+import { getOrderedSlideParts, OrderedSlidePart } from "./pptxSlideOrder";
 import {
   HANDBOOK_NO_PRICE_NO_SUPPLIER_RULE,
   normalizePhotoIntentText,
@@ -892,22 +893,41 @@ function applyFillPatchToNode(
 /**
  * 写入任何修改前，自动备份原幻灯片 XML 与 rels，支持随时撤销还原！
  */
+function slideKey(fileName: string, part: OrderedSlidePart) {
+  if (!part?.sldId || !part.rId) throw new Error("无法核对页面身份，已中止快照操作");
+  return createHash("sha256").update(JSON.stringify([fileName, part.sldId, part.slidePath])).digest("hex");
+}
+
+async function slideVersion(zip: JSZip, part: OrderedSlidePart) {
+  const xml = await zip.file(part.slidePath)?.async("string");
+  const rels = await zip.file(part.relsPath)?.async("string");
+  return createHash("sha256").update(JSON.stringify([xml, rels])).digest("hex");
+}
+
 export async function backupSlideSnapshot(params: {
   fileName: string;
+  editedZip?: JSZip;
+  part?: OrderedSlidePart;
   slideIndex: number;
   slideXml: string;
   relsXml: string;
 }): Promise<void> {
   try {
-    const { syncDir } = getWorkBuddyPaths();
+    const { syncDir, inboxDir } = getWorkBuddyPaths();
+    const zip = params.editedZip ?? await JSZip.loadAsync(await fs.readFile(path.join(inboxDir, params.fileName)));
+    const part = params.part ?? (await getOrderedSlideParts(zip))[params.slideIndex - 1];
+    const key = slideKey(params.fileName, part);
     const safeDir = params.fileName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]/g, "_");
     const backupDir = path.join(syncDir, "backups", safeDir);
     await fs.mkdir(backupDir, { recursive: true });
-    const snapPath = path.join(backupDir, `slide${params.slideIndex}_${Date.now()}.json`);
+    const snapPath = path.join(backupDir, `${key}_${Date.now()}.json`);
     await fs.writeFile(
       snapPath,
       JSON.stringify({
         fileName: params.fileName,
+        sldId: part.sldId,
+        slidePath: part.slidePath,
+        version: await slideVersion(zip, part),
         slideIndex: params.slideIndex,
         savedAt: new Date().toISOString(),
         slideXml: params.slideXml,
@@ -917,14 +937,14 @@ export async function backupSlideSnapshot(params: {
     );
     // 每页仅保留最近 5 份快照
     const files = (await fs.readdir(backupDir))
-      .filter((f) => f.startsWith(`slide${params.slideIndex}_`) && f.endsWith(".json"))
+      .filter((f) => f.startsWith(`${key}_`) && f.endsWith(".json"))
       .sort()
       .reverse();
     for (const stale of files.slice(5)) {
       await fs.unlink(path.join(backupDir, stale)).catch(() => {});
     }
   } catch {
-    // non-fatal
+    throw new Error("无法创建可核验的页面快照，未写入修改。");
   }
 }
 
@@ -950,8 +970,10 @@ export async function restoreSlideFromBackup(params: {
   const zip = await JSZip.loadAsync(rawBuf);
   const orderedRestoreParts = await getOrderedSlideParts(zip);
   const totalSlides = orderedRestoreParts.length;
-  const resolvedIdx =
-    params.slideNumber === -1 ? totalSlides : Math.max(1, Math.min(totalSlides, params.slideNumber));
+  const resolvedIdx = params.slideNumber === -1 ? totalSlides : params.slideNumber;
+  const restorePart = orderedRestoreParts[resolvedIdx - 1];
+  if (!restorePart) throw new Error(`第 ${resolvedIdx} 页不存在，无法恢复快照。`);
+  const key = slideKey(targetFile.fileName, restorePart);
 
   const { syncDir } = getWorkBuddyPaths();
   const safeDir = targetFile.fileName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]/g, "_");
@@ -960,7 +982,7 @@ export async function restoreSlideFromBackup(params: {
   let snaps: string[] = [];
   try {
     snaps = (await fs.readdir(backupDir))
-      .filter((f) => f.startsWith(`slide${resolvedIdx}_`) && f.endsWith(".json"))
+      .filter((f) => f.startsWith(`${key}_`) && f.endsWith(".json"))
       .sort()
       .reverse();
   } catch {
@@ -973,19 +995,20 @@ export async function restoreSlideFromBackup(params: {
 
   const latestSnapPath = path.join(backupDir, snaps[0]);
   const snap = JSON.parse(await fs.readFile(latestSnapPath, "utf-8")) as {
+    fileName: string; sldId: string; slidePath: string; version: string;
     slideXml: string;
     relsXml: string;
     savedAt: string;
   };
 
-  const restorePart = orderedRestoreParts[resolvedIdx - 1];
-  if (!restorePart) {
-    throw new Error(`第 ${resolvedIdx} 页在当前放映序列中不存在，无法恢复快照。`);
+  if (snap.fileName !== targetFile.fileName || snap.sldId !== restorePart.sldId || snap.slidePath !== restorePart.slidePath ||
+      snap.version !== await slideVersion(zip, restorePart)) {
+    throw new Error("快照与当前页面或版本不符，未执行恢复。");
   }
   zip.file(restorePart.slidePath, snap.slideXml);
   if (snap.relsXml) {
     zip.file(restorePart.relsPath, snap.relsXml);
-  }
+  } else zip.remove(restorePart.relsPath);
 
   const outBuf = await zip.generateAsync({
     type: "nodebuffer",
@@ -995,6 +1018,7 @@ export async function restoreSlideFromBackup(params: {
   const tmpPath = `${targetFile.fullPath}.tmp-${Date.now()}`;
   await fs.writeFile(tmpPath, outBuf);
   await fs.rename(tmpPath, targetFile.fullPath);
+  await fs.unlink(latestSnapPath).catch(() => {});
   invalidateWorkBuddySnapshotCache();
 
   return {
@@ -1048,8 +1072,7 @@ export function autoCompleteMissingAdditionPatch(params: {
 }): { autoCompleted: boolean; strategy: "existing_duplicate_retrofit" | "existing_checkbox_completion" | "checklist_row_clone" | "primitive_fallback" | null } {
   const { patch, elements, normalizedInstruction, slideWidthIn, slideHeightIn } = params;
   const hasDeletes = (patch.deleteIndices || []).length > 0;
-  const hasGradOrFill = (patch.addGradientRects || []).length > 0 || (patch.updateFills || []).length > 0;
-  if (isVisualEffectOrDeleteInstruction(normalizedInstruction, hasDeletes, hasGradOrFill)) {
+  if (isVisualEffectOrDeleteInstruction(normalizedInstruction, hasDeletes)) {
     return { autoCompleted: false, strategy: null };
   }
   // 模型已经真实输出了带文字的原生新增元素或带新文字的复制元素，说明模型已完整落地新增任务，
@@ -1761,8 +1784,7 @@ export async function surgicalEditPptxSlideXml(params: {
     throw new Error(`文件「${targetFile.fileName}」中未找到有效幻灯片。`);
   }
 
-  const resolvedSlideIdx =
-    slideNumber === -1 ? totalSlides : Math.max(1, Math.min(totalSlides, slideNumber));
+  const resolvedSlideIdx = slideNumber === -1 ? totalSlides : slideNumber;
   const targetSlidePart = slideParts[resolvedSlideIdx - 1];
   if (!targetSlidePart) {
     throw new Error(`第 ${resolvedSlideIdx} 页在当前放映序列中不存在。`);
@@ -2131,14 +2153,14 @@ ${normalizedInstruction}
   } = appliedPatch;
 
   // 确认存在真实 XML 变更后再保存修改前快照，避免失败/无变更尝试刷爆近 5 份撤销快照！
+  zip.file(slideXmlPath, updatedXml);
   await backupSlideSnapshot({
+    editedZip: zip, part: targetSlidePart,
     fileName: targetFile.fileName,
     slideIndex: resolvedSlideIdx,
     slideXml: origSlideXml,
     relsXml: origRelsXml,
   });
-
-  zip.file(slideXmlPath, updatedXml);
 
   const outBuf = await zip.generateAsync({
     type: "nodebuffer",
@@ -2184,7 +2206,7 @@ export async function surgicalEditMultiplePptxSlides(params: {
   const seen = new Set<number>();
 
   let targets = params.slideNumbers;
-  if (params.slideNumbers.some((n) => n === -2 || n === -3)) {
+  if (targets.length > 1 || targets.some(n => n < 0)) {
     const tf = await findTargetPptxFileForProject(
       params.project,
       params.instruction,
@@ -2192,11 +2214,12 @@ export async function surgicalEditMultiplePptxSlides(params: {
     );
     if (tf) {
       const zip = await JSZip.loadAsync(await fs.readFile(tf.fullPath));
-      const total = (await getOrderedSlideParts(zip)).length || 8;
+      const total = (await getOrderedSlideParts(zip)).length;
       targets = resolveSlideIndices(params.slideNumbers, total);
     }
   }
 
+  if (!targets.length) throw new Error("目标页码超出范围");
   for (const num of targets) {
     const res = await surgicalEditPptxSlideXml({
       project: params.project,

@@ -3,6 +3,7 @@ import { AppSettings, Project } from "@/types/project";
 import { WorkBuddyDispatchMode, WorkBuddyDispatchTarget, WorkBuddyJobStatus } from "@/types/workbuddy";
 import { cancelActiveCliJob, dispatchToWorkBuddy } from "@/lib/workbuddy/dispatch";
 import { scanWorkBuddyInbox } from "@/lib/workbuddy/bridge";
+import { deliveryProgress } from "@/lib/workbuddy/artifactWriter.cjs";
 import {
   deleteDispatchJob,
   detectWorkBuddyCli,
@@ -90,8 +91,20 @@ export async function PATCH(req: NextRequest) {
     if (!body.jobId || !body.status) {
       return NextResponse.json({ error: "缺少 jobId 或 status" }, { status: 400 });
     }
+    let outputFileNames: string[] | undefined;
+    if (body.status === "completed") {
+      const { jobs, artifacts } = await scanWorkBuddyInbox();
+      const job = jobs.find(j => j.id === body.jobId);
+      if (!job) return NextResponse.json({ error: "未找到对应任务" }, { status: 404 });
+      const progress = deliveryProgress(job, artifacts);
+      if (!progress.complete) {
+        return NextResponse.json({ error: `仅收到 ${progress.received}/${progress.expected} 份指定成品，无法完成任务` }, { status: 409 });
+      }
+      outputFileNames = progress.outputFileNames;
+    }
     const updated = await updateDispatchJobStatus(body.jobId, {
       status: body.status,
+      ...(outputFileNames ? { outputFileNames } : {}),
       detail: body.detail,
       completedAt: body.status === "completed" ? new Date().toISOString() : undefined,
     });

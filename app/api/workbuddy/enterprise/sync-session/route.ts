@@ -7,7 +7,8 @@ import {
   validateWmaConfig,
 } from "@/lib/workbuddy/enterpriseWma";
 import { scanWorkBuddyInbox } from "@/lib/workbuddy/bridge";
-import { updateDispatchJobStatus } from "@/lib/workbuddy/jobs";
+import { readDispatchJobs, updateDispatchJobStatus } from "@/lib/workbuddy/jobs";
+import { deliveryProgress } from "@/lib/workbuddy/artifactWriter.cjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,13 +37,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const job = (await readDispatchJobs()).find(j => j.id === body.jobId);
+    if (!job || job.mode !== "enterprise_wma" || job.sessionId !== body.sessionId.trim() || job.projectId !== body.projectId) {
+      return NextResponse.json({ error: "会话、任务和项目不匹配" }, { status: 400 });
+    }
     const logs: string[] = [];
     const { artifacts, rawCount } = await syncWmaSessionArtifacts({
       cfg,
       sessionId: body.sessionId.trim(),
       projectName: body.projectName || "研学项目",
-      projectId: body.projectId,
-      dispatchTarget: body.target || "proposal",
+      projectId: job.projectId,
+      jobId: job.id,
+      dispatchTarget: job.target,
       pollPending: false,
       onLog: async (l) => {
         logs.push(l);
@@ -50,12 +56,14 @@ export async function POST(req: NextRequest) {
     });
 
     if (body.jobId && artifacts.length > 0) {
-      const names = artifacts.map((a) => a.fileName);
+      const files = (await scanWorkBuddyInbox()).artifacts.filter(a => a.jobId === job.id && a.projectId === job.projectId);
+      const names = files.map(a => a.fileName);
+      const { complete, received, expected } = deliveryProgress(job, files);
       await updateDispatchJobStatus(body.jobId, {
-        status: "completed",
-        completedAt: new Date().toISOString(),
+        status: complete ? "completed" : "dispatched",
+        completedAt: complete ? new Date().toISOString() : undefined,
         outputFileNames: names,
-        detail: `✅ 已手动同步回 ${names.length} 份企业版产物：${names.join("、")}`,
+        detail: `已同步 ${received}/${expected} 份企业版成品：${names.join("、")}`,
       });
     }
 

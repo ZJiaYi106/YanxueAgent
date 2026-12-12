@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import JSZip from "jszip";
 import { z } from "zod";
-import { ChatMessage, Project } from "@/types/project";
+import { ChatMessage, Project, effectiveTheme } from "@/types/project";
 import { ActiveStageContext } from "@/types/workbuddy";
 import { callLLMJson, LLMRuntimeConfig, resolveLLMConfig } from "./llm";
 import { findTargetPptxFileForProject } from "@/lib/workbuddy/pptxTargetFinder";
@@ -18,6 +18,7 @@ export const RoutedIntentSchema = z.object({
     "pptx_surgical_edit",
     "pptx_slide_delete",
     "pptx_undo",
+    "pptx_clarify",
     "pptx_style_edit",
     "pptx_image_edit",
     "pptx_content_edit",
@@ -177,41 +178,6 @@ function fallbackDeterministicRoute(
 
   if (pptxOutline) {
     const explicitSlideNums = extractSlideNumbersFromText(userMessage);
-    const hasDeleteVerb = /(删除|删掉|删了|去掉|去除|移除|不要)/.test(userMessage);
-    const compactText = userMessage.replace(/\s+/g, "");
-    const explicitWholeSlide =
-      /(整页|整张|整页幻灯片|整张幻灯片|这一页|该页|此页|页面本身|幻灯片本身)/.test(userMessage) &&
-      hasDeleteVerb;
-    const directDeletePage =
-      /第?[一二三四五六七八九十\d]+[页张](就|直接|帮我|给)?(删除|删掉|删了|去掉|去除|移除|不要)/.test(compactText) ||
-      /(删除|删掉|去掉|去除|移除|不要)(第?[一二三四五六七八九十\d]+[页张]|最后一页|末页|封底)$/.test(compactText);
-    // 只要页码后点名了对象（如“11页红色发现卡”），即使该对象与页面标题相同，也默认按页内模块处理，绝不能误删整页。
-    if (explicitSlideNums.length > 0 && (explicitWholeSlide || directDeletePage)) {
-      return {
-        action: "pptx_slide_delete",
-        slideIndices: resolveSlideIndices(explicitSlideNums, totalSlides),
-        normalizedInstruction: userMessage,
-      };
-    }
-    if (explicitSlideNums.length === 0 && stageSlideNum && explicitWholeSlide) {
-      return {
-        action: "pptx_slide_delete",
-        slideIndices: [stageSlideNum],
-        normalizedInstruction: userMessage,
-      };
-    }
-
-    if (/(撤销|撤回|还原|恢复上一版|恢复原样|退回上一版|改回去)/.test(userMessage)) {
-      const m = userMessage.match(/第?\s*(\d+)\s*[页张章]/);
-      const idx = m
-        ? Math.max(1, Math.min(totalSlides, parseInt(m[1], 10)))
-        : stageSlideNum || totalSlides;
-      return {
-        action: "pptx_undo",
-        slideIndices: [idx],
-        normalizedInstruction: userMessage,
-      };
-    }
 
     const styleHit = parseSlideStyleEditRequest(userMessage);
     if (styleHit) {
@@ -338,6 +304,31 @@ export async function routeChatIntentWithLLM(params: {
     activeStage?.fileName || null
   );
 
+  // 撤销和整页删除只接受原文中的明确指令，不能靠模型补写动词或页码。
+  if (pptxOutline) {
+    const text = userMessage.replace(/\s+/g, "").replace(/[。！!]+$/, "");
+    const explicit = extractSlideNumbersFromText(text);
+    const stage = activeStage?.fileName === pptxOutline.fileName ? activeStage.slideNumber : undefined;
+    const indices = resolveSlideIndices(explicit.length ? explicit : stage ? [stage] : [], pptxOutline.totalSlides);
+    const respond = (action: RoutedIntent["action"], slideIndices = indices) => ({
+      intent: { action, slideIndices, normalizedInstruction: userMessage }, pptxOutline, usedLLM: false,
+    });
+    if (/(撤销|撤回|还原|恢复上一版|恢复原样|退回上一版|改回去|恢复.*删)/.test(text)) {
+      if (/(别|不要|不必|不用)(撤销|撤回|还原|恢复)/.test(text)) return respond("pptx_clarify");
+      if (isWholeSlideUndo(text)) return respond("pptx_undo", explicit);
+      return respond(indices.length === 1 ? "pptx_undo" : "pptx_clarify");
+    }
+    if (explicit.length && !indices.length) return respond("pptx_clarify");
+    const verb = "(?:删除|删掉|删了|去掉|去除|移除)";
+    const number = "第?[一二三四五六七八九十\\d]+";
+    // 混写列表与范围时，通用页码提取器可能只解析到最后一段；不允许据此部分删页。
+    const page = `(?:${number}(?:[至到-]${number}|(?:[、，,和]${number})*)[页张]|最后一[页张]|末页|尾页|封底|首页|封面|这页|这一页|当前页|该页|此页|整页)`;
+    if (new RegExp(`^(?:请)?(?:帮我)?(?:直接)?(?:${verb}${page}|(?:把|将)?${page}(?:整页|直接)?${verb})(?:吧|了)?$`).test(text)) {
+      return respond(indices.length ? "pptx_slide_delete" : "pptx_clarify");
+    }
+    if (/(不要|不用|别|禁止)(?:再)?(?:删除|删掉|删了|去掉|移除)/.test(text) ||
+        new RegExp(`${verb}第?[一二三四五六七八九十\\d、，,和至到第-]+[页张]$`).test(text)) return respond("pptx_clarify");
+  }
   const resolved = resolveLLMConfig(llmConfig);
   if (!resolved.enabled) {
     return {
@@ -430,7 +421,7 @@ ${imageLocateHint}${stageFocusHint}
 
 ## 当前工作台状态
 - 当前步骤：Step ${project.currentStep}（1=需求采集 2=智能规划 3=资源报价 4=研学方案PPT 5=研学手册 6=质检交付）
-- 项目名称：${project.name}（${project.form.schoolName || "待定"}，${project.form.departure || ""}→${project.form.destination || ""}，${project.form.days}天，主题：${project.form.courseTheme || "研学"}）
+- 项目名称：${project.name}（${project.form.schoolName || "待定"}，${project.form.departure || ""}→${project.form.destination || ""}，${project.form.days}天，主题：${effectiveTheme(project.form) || "研学"}）
 - 是否已有规划行程：${project.plan ? `有（${project.plan.itinerary.length}天）` : "无"}
 - ${pptxBlock}
 
@@ -498,14 +489,13 @@ ${userMessage}
       }
     }
 
-    // 规范化 slideIndices 到合法范围 [1..totalSlides] 并去重
+    if (routed.action === "pptx_slide_delete" || routed.action === "pptx_undo") {
+      return { intent: { action: "pptx_clarify" }, pptxOutline, usedLLM: true };
+    }
     if (pptxOutline && routed.slideIndices && routed.slideIndices.length > 0) {
-      const clamped: number[] = [];
-      for (const n of routed.slideIndices) {
-        const v = Math.max(1, Math.min(pptxOutline.totalSlides, Math.round(n)));
-        if (!clamped.includes(v)) clamped.push(v);
-      }
-      routed.slideIndices = clamped;
+      const resolvedSlides = resolveSlideIndices(routed.slideIndices, pptxOutline.totalSlides);
+      if (!resolvedSlides.length) return { intent: { action: "pptx_clarify" }, pptxOutline, usedLLM: true };
+      routed.slideIndices = resolvedSlides;
     }
 
     // 规范化 stylePatch HEX，防止模型吐出带 # 或不合法色号
@@ -532,4 +522,8 @@ ${userMessage}
       usedLLM: false,
     };
   }
+}
+
+export function isWholeSlideUndo(text: string) {
+  return /(?:整页删除|删除整页|删页|删(?:除|掉|了)?(?:的)?(?:第?[一二三四五六七八九十\d]+[页张]|最后一页|末页|封底|这页|当前页)|(?:第?[一二三四五六七八九十\d]+页)?(?:删除|删掉|删了))(?:操作)?[。！!]*$/.test(text.replace(/\s+/g, ""));
 }

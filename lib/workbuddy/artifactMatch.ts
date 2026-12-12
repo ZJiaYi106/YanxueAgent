@@ -19,3 +19,8 @@ export function artifactBelongsToProject(
 ): boolean {
   return Boolean(artifact.projectId) && artifact.projectId === project.id;
 }
+
+export function artifactVersion(artifacts: WorkBuddyArtifact[], project: { id: string }) {
+  return JSON.stringify(artifacts.filter(a => artifactBelongsToProject(a, project))
+    .map(a => JSON.stringify([a.fileName, a.target, a.title, a.jobId, a.sizeBytes, a.updatedAt])).sort());
+}

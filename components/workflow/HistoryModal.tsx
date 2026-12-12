@@ -25,7 +25,7 @@ import {
   Mountain,
   Sparkles,
 } from "lucide-react";
-import { Project } from "@/types/project";
+import { Project, effectiveTheme } from "@/types/project";
 import { useProjectStore } from "@/lib/store/projectStore";
 import { formatCurrency } from "@/lib/utils";
 import { ModalShell } from "@/components/ui/ModalShell";
@@ -108,7 +108,7 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
         p.name.toLowerCase().includes(q) ||
         p.form.schoolName.toLowerCase().includes(q) ||
         p.form.destination.toLowerCase().includes(q) ||
-        p.form.courseTheme.toLowerCase().includes(q)
+        effectiveTheme(p.form).toLowerCase().includes(q)
     );
   }, [projects, keyword]);
 
@@ -174,7 +174,7 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
       </span>
       <span className="inline-flex items-center gap-1">
         <Calendar className="w-3 h-3 text-[#A8A29E] shrink-0" />
-        {proj.form.days}天（{proj.form.courseTheme || "未设主线"}）
+        {proj.form.days}天（{effectiveTheme(proj.form) || "未设主线"}）
       </span>
       {proj.budget && (
         <span className="font-semibold text-[#52524E]">
@@ -331,7 +331,7 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
 
                       {(() => {
                         const badge = getThemeIconBadge(
-                          currentProj.form.courseTheme || "",
+                          effectiveTheme(currentProj.form),
                           currentProj.status === "archived"
                         );
                         const ThemeIcon = badge.Icon;
@@ -478,7 +478,7 @@ export function HistoryModal({ open, onClose }: HistoryModalProps) {
                       >
                         {otherProjects.map((proj, idx) => {
                           const badge = getThemeIconBadge(
-                            proj.form.courseTheme || "",
+                            effectiveTheme(proj.form),
                             proj.status === "archived"
                           );
                           const ThemeIcon = badge.Icon;

@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
+import { createHash } from "crypto";
 import JSZip from "jszip";
 import { Project } from "@/types/project";
 import { findTargetPptxFileForProject } from "./pptxTargetFinder";
@@ -33,6 +34,7 @@ export interface DeletePptxSlidesResult {
 }
 
 interface SlideDeletionManifest {
+  afterHash: string;
   fileName: string;
   backupPath: string;
   deletedSlideIndices: number[];
@@ -90,7 +92,7 @@ export async function deletePptxSlidesFromProject(params: {
   const targetRefs = indices
     .map((idx) => ordered.find((r) => r.displayIndex === idx))
     .filter(Boolean) as NonNullable<(typeof ordered)[number]>[];
-  if (targetRefs.length === 0) throw new Error("目标页码超出当前 PPT 页数范围");
+  if (targetRefs.length !== indices.length) throw new Error("目标页码超出当前 PPT 页数范围");
 
   const presPath = "ppt/presentation.xml";
   const relsPath = "ppt/_rels/presentation.xml.rels";
@@ -135,33 +137,35 @@ export async function deletePptxSlidesFromProject(params: {
     `${safeBase}_before_delete_p${indices.join("-")}_${Date.now()}.pptx`
   );
   await fs.writeFile(backupPath, originalBuf);
-  // 仅保留最近 2 份删页恢复快照，防止 backups/slide-deletions 无限膨胀占满磁盘
-  try {
-    const files = await fs.readdir(backupDir);
-    const sameDeck = files
-      .filter((f) => f.startsWith(`${safeBase}_before_delete_`) && f.endsWith(".pptx"))
-      .sort()
-      .reverse();
-    for (const stale of sameDeck.slice(2)) {
-      await fs.unlink(path.join(backupDir, stale)).catch(() => {});
-    }
-  } catch {
-    // ignore cleanup errors
-  }
+  const outBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
   const manifest: SlideDeletionManifest = {
     fileName: target.fileName,
     backupPath,
+    afterHash: createHash("sha256").update(outBuf).digest("hex"),
     deletedSlideIndices: indices,
     totalSlidesBefore: totalSlides,
     remainingSlides: totalSlides - targetRefs.length,
     savedAt: new Date().toISOString(),
   };
-  await fs.writeFile(deletionManifestPath(syncDir, target.fileName), JSON.stringify(manifest, null, 2), "utf-8");
-
-  const outBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+  const manifestPath = deletionManifestPath(syncDir, target.fileName);
   const tmpPath = `${target.fullPath}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(tmpPath, outBuf);
+  await fs.writeFile(`${tmpPath}.json`, JSON.stringify(manifest, null, 2), "utf-8");
   await fs.rename(tmpPath, target.fullPath);
+  await fs.rename(`${tmpPath}.json`, manifestPath);
+  // 仅保留最近 2 份删页恢复快照，防止 backups/slide-deletions 无限膨胀占满磁盘
+  try {
+    const files = await fs.readdir(backupDir);
+    const sameDeck = files
+      .filter((f) => f.startsWith(`${safeBase}_before_delete_`) && f.endsWith(".pptx"))
+      .filter((f) => f !== path.basename(backupPath))
+      .sort((a, b) => Number(b.match(/_(\d+)\.pptx$/)?.[1]) - Number(a.match(/_(\d+)\.pptx$/)?.[1]));
+    for (const stale of sameDeck.slice(1)) {
+      await fs.unlink(path.join(backupDir, stale)).catch(() => {});
+    }
+  } catch {
+    // ignore cleanup errors
+  }
 
   return {
     fileName: target.fileName,
@@ -174,10 +178,11 @@ export async function deletePptxSlidesFromProject(params: {
 
 /**
  * 撤销最近一次整页删除：恢复删除前完整 PPTX 包。
- * 注意这是整文件级恢复，会同时回退删除之后对同文件做过的后续页面编辑；仅在用户明确要求撤销删页时使用。
+ * 这是整文件级恢复，必须核对删页后的版本，存在后续编辑时拒绝回退。
  */
 export async function restoreLatestDeletedSlides(params: {
   project: Project;
+  expectedPages?: number[];
   hintText?: string;
   preferredFileName?: string | null;
 }): Promise<RestoreDeletedSlidesResult> {
@@ -197,6 +202,15 @@ export async function restoreLatestDeletedSlides(params: {
     throw new Error("未找到该文件最近的整页删除快照");
   }
 
+  if (manifest.fileName !== target.fileName || createHash("sha256").update(await fs.readFile(target.fullPath)).digest("hex") !== manifest.afterHash) {
+    throw new Error("整页删除快照与当前文稿版本不符，已中止以保留后续编辑");
+  }
+  if (params.expectedPages?.length) {
+    const pages = resolveSlideIndices(params.expectedPages, manifest.totalSlidesBefore);
+    if (pages.length !== manifest.deletedSlideIndices.length || !pages.every(n => manifest.deletedSlideIndices.includes(n))) {
+      throw new Error("指定页码与最近一次整页删除快照不符");
+    }
+  }
   const backupBuf = await fs.readFile(manifest.backupPath);
   if (backupBuf.length < 1000) throw new Error("整页删除快照文件异常，已中止恢复");
 

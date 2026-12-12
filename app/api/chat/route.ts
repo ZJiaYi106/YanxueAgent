@@ -5,6 +5,7 @@ import {
   MemoryItem,
   Project,
   ToolCallLog,
+  effectiveTheme,
   isTeacherFreeMeal,
   isTeacherFreeTicket,
   normalizeTeacherFreePolicy,
@@ -19,8 +20,8 @@ import { renderPrompt, SYSTEM_PROMPT } from "@/lib/agent/prompts";
 import { z } from "zod";
 import { callLLMJson, callLLMText, resolveLLMConfig } from "@/lib/agent/llm";
 import { DEFAULT_PROPOSAL_PPT_RULE_SUMMARY } from "@/lib/workbuddy/proposalPptStructure";
-import { routeChatIntentWithLLM } from "@/lib/agent/intentRouter";
-import { matchPriceQuotesToItems } from "@/lib/agent/priceQuotes";
+import { isWholeSlideUndo, routeChatIntentWithLLM } from "@/lib/agent/intentRouter";
+import { matchPriceQuotesToItems, quoteMatchesItemCategory } from "@/lib/agent/priceQuotes";
 import { buildChatWritePlan, diffExportPrefs, ExtractionLike } from "@/lib/agent/chatWrites";
 import { fetchRagDocuments, isHandbookDoc } from "@/lib/rag/client";
 import { applyPptxSlideStyleEdit } from "@/lib/workbuddy/pptxStyleEditor";
@@ -206,21 +207,17 @@ export async function POST(req: NextRequest) {
     });
     const effectiveInstruction = (routed.normalizedInstruction || userMessage).trim();
 
-    if (routed.action === "pptx_undo") {
+    if (routed.action === "pptx_clarify") {
+      replyText = "页码超出范围或操作对象不明确，未修改文件。请指定有效页码和操作，例如“删除第2页”或“删除第2页的标题”。";
+    } else if (routed.action === "pptx_undo") {
       try {
         const targetIdx = routed.slideIndices?.[0] ?? activeStage?.slideNumber ?? -1;
-        const wantsUndoDeletion = /(删除|删掉|删了|删页|整页)/.test(effectiveInstruction);
+        const wantsUndoDeletion = isWholeSlideUndo(userMessage);
         let restoredDeletion: Awaited<ReturnType<typeof restoreLatestDeletedSlides>> | null = null;
         if (wantsUndoDeletion) {
-          try {
-            restoredDeletion = await restoreLatestDeletedSlides({
-              project,
-              hintText: effectiveInstruction,
-              preferredFileName,
-            });
-          } catch {
-            restoredDeletion = null;
-          }
+          restoredDeletion = await restoreLatestDeletedSlides({
+            project, hintText: effectiveInstruction, preferredFileName, expectedPages: routed.slideIndices,
+          });
         }
 
         if (restoredDeletion) {
@@ -453,7 +450,7 @@ export async function POST(req: NextRequest) {
           const llmRule = await callLLMText({
             system: `你是研学方案 PPT 结构编辑。默认四段式结构是：${DEFAULT_PROPOSAL_PPT_RULE_SUMMARY}。
 请严格按用户在对话框中的要求，输出精炼的「定制版研学方案 PPT 结构清单」（用 1/2/3/4... 编号，220 字以内，只输出结构本身，禁止寒暄、禁止质疑或给额外方案）。`,
-            prompt: `项目：${project.name}（${days}天，${project.form.courseTheme || "研学"}）
+            prompt: `项目：${project.name}（${days}天，${effectiveTheme(project.form) || "研学"}）
 此前定制：${prevOverride || "无"}
 用户指令：${effectiveInstruction}`,
             config: llmCfg,
@@ -626,17 +623,25 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // 计价单位基准语义：按人计价的行数量归位到人数派生值（既纠正「只订一套」的跨行波及，又让行重新跟随人数联动）；一口价行数量归 1
+      // 计价单位基准语义：按人/按餐/按天/一口价精准匹配，绝不把「讲师每天1200元」错改回「1项一口价」，也不漏乘多日餐次！
       {
-        // 用「本项目快照 + 本轮表单写入」的前瞻表单计算按人计价数量，
-        // 确保同一句里同时修改人数/老师免费政策和单价时数量立即按新政策归位
         const effectiveForm = normalizeTeacherFreePolicy({ ...project.form, ...writePlan.formPatch });
         const stuCount = Math.max(1, effectiveForm.studentCount || 1);
         const teaCount = Math.max(0, effectiveForm.teacherCount || 0);
         const headcount = stuCount + teaCount;
+        const tripDays = Math.max(1, effectiveForm.days || 1);
         const mealQty = isTeacherFreeMeal(effectiveForm) ? stuCount : headcount;
         const ticketQty = isTeacherFreeTicket(effectiveForm) ? stuCount : headcount;
         const transportQty = effectiveForm.teacherFreeTransport ? stuCount : headcount;
+        // 推断总餐次：优先读取 Step2 规划清单里的餐次数字（如“2餐”“3餐”），否则按行程天数估算（1天=1餐，2天1晚=3正餐，N天=2N-1正餐）
+        const planMealNeed = project.plan?.resourceNeeds?.find((r) => /餐饮/.test(r.category));
+        const planMealMatch = `${planMealNeed?.quantity || ""} ${planMealNeed?.requirement || ""}`.match(/(\d+)\s*餐/);
+        const inferredMeals = planMealMatch
+          ? Math.max(1, parseInt(planMealMatch[1], 10))
+          : tripDays <= 1
+          ? 1
+          : Math.max(2, tripDays * 2 - 1);
+
         const rawQuotes = ((intake.extracted as Record<string, unknown>).priceQuotes || []) as Array<{ category?: string; pricingBasis?: string | null }>;
         const qAdj = [...writePlan.quantityAdjustments];
         for (const q of rawQuotes) {
@@ -646,7 +651,34 @@ export async function POST(req: NextRequest) {
             const ak = a.category.replace(/[\s（）()]/g, "");
             return ak.includes(catKey) || catKey.includes(ak) || /门票|基地|餐饮|交通|保险|讲师|物料|住宿/.exec(catKey)?.[0] === /门票|基地|餐饮|交通|保险|讲师|物料|住宿/.exec(ak)?.[0];
           };
-          if (q.pricingBasis === "per_person") {
+
+          const userMentionsPerDayForLecturer =
+            /讲师|教官|导师/.test(q.category) &&
+            /(?:讲师|教官|导师)[^，。；,;]{0,8}(?:每天|一天|\/天|每日|按天)/.test(userMessage);
+          const userMentionsPerMealForFood =
+            /餐饮/.test(q.category) &&
+            /(?:餐饮|餐费|伙食)[^，。；,;]{0,8}(?:每餐|每人每餐|\/餐|餐标)/.test(userMessage);
+
+          if (q.pricingBasis === "per_person_meal" || userMentionsPerMealForFood) {
+            const totalPersonMeals = mealQty * inferredMeals;
+            for (let i = qAdj.length - 1; i >= 0; i--) if (sameCat(qAdj[i])) qAdj.splice(i, 1);
+            const mealUnit = inferredMeals > 1 ? `人次(${inferredMeals}餐)` : "人";
+            qAdj.push({ category: q.category, quantity: totalPersonMeals, unit: mealUnit, quantityBasis: "meals", multiplier: inferredMeals });
+            writePlan.diffs.push({
+              kind: "quantity",
+              label: `${q.category}数量 ${totalPersonMeals}${mealUnit}（${mealQty}人×${inferredMeals}餐）`,
+              status: "applied",
+            });
+          } else if (q.pricingBasis === "per_day" || userMentionsPerDayForLecturer) {
+            if (!qAdj.some(sameCat)) {
+              qAdj.push({ category: q.category, quantity: tripDays, unit: "天", quantityBasis: "days" });
+              writePlan.diffs.push({
+                kind: "quantity",
+                label: `${q.category}数量 ${tripDays}天（按行程天数计费）`,
+                status: "applied",
+              });
+            }
+          } else if (q.pricingBasis === "per_person") {
             const qty = /门票|基地/.test(q.category)
               ? ticketQty
               : /餐饮/.test(q.category)
@@ -655,10 +687,13 @@ export async function POST(req: NextRequest) {
               ? transportQty
               : headcount;
             for (let i = qAdj.length - 1; i >= 0; i--) if (sameCat(qAdj[i])) qAdj.splice(i, 1);
-            qAdj.push({ category: q.category, quantity: qty, unit: "人" });
+            qAdj.push({ category: q.category, quantity: qty, unit: "人", quantityBasis: "people" });
             writePlan.diffs.push({ kind: "quantity", label: q.category + "数量归位 " + qty + "人（按人计价，跟随人数联动）", status: "applied" });
           } else if (q.pricingBasis === "flat") {
-            if (!qAdj.some(sameCat)) {
+            const existingRow = project.budget?.items?.find((it) => quoteMatchesItemCategory(q.category!, it.category));
+            // 若现有预算行单位是「天」且用户未显式说“一口价/总计/一共/一场”，保留原有天数不误覆盖为 1 项
+            const explicitFlat = /(?:一口价|全团|总计|总共|一共|一场)/.test(userMessage);
+            if (!qAdj.some(sameCat) && (explicitFlat || existingRow?.unit !== "天")) {
               qAdj.push({ category: q.category, quantity: 1, unit: "项" });
               writePlan.diffs.push({ kind: "quantity", label: q.category + "数量 1项（一口价）", status: "applied" });
             }
@@ -937,7 +972,7 @@ function buildCopilotSnapshot(project: Project): string {
 
   lines.push(`【项目】${project.name}（当前 Step${project.currentStep}）`);
   lines.push(
-    `【需求】${f.schoolName || "?"} · ${(f.grades || []).join("/") || "?"} · 学生${f.studentCount || 0}人+老师${f.teacherCount || 0}人 · ${f.departure || "?"}→${f.destination || "?"} · ${f.startDate || "?"}~${f.endDate || "?"}（${f.days || "?"}天） · 主题:${f.courseTheme || "?"} · 预算:${f.budgetType === "total" ? "总额" : "人均"}¥${f.budgetAmount || 0} · 老师餐饮免:${isTeacherFreeMeal(f) ? "是" : "否"} 门票免:${isTeacherFreeTicket(f) ? "是" : "否"} 交通免:${f.teacherFreeTransport ? "是" : "否"}`
+    `【需求】${f.schoolName || "?"} · ${(f.grades || []).join("/") || "?"} · 学生${f.studentCount || 0}人+老师${f.teacherCount || 0}人 · ${f.departure || "?"}→${f.destination || "?"} · ${f.startDate || "?"}~${f.endDate || "?"}（${f.days || "?"}天） · 主题:${effectiveTheme(f) || "?"} · 预算:${f.budgetType === "total" ? "总额" : "人均"}¥${f.budgetAmount || 0} · 老师餐饮免:${isTeacherFreeMeal(f) ? "是" : "否"} 门票免:${isTeacherFreeTicket(f) ? "是" : "否"} 交通免:${f.teacherFreeTransport ? "是" : "否"}`
   );
 
   if (project.plan) {
@@ -1001,10 +1036,10 @@ async function answerGeneralQuery(params: {
     try {
       const kbHit = await registry.call<Array<{ title: string; content: string }>>(
         "search_knowledge",
-        { query: `${project.form.destination || ""} ${project.form.courseTheme || ""} ${userMessage}`.trim(), topK: 2 },
+        { query: `${project.form.destination || ""} ${effectiveTheme(project.form)} ${userMessage}`.trim(), topK: 2 },
         ctx
       );
-      const themeKey = (project.form.courseTheme || "").slice(0, 2);
+      const themeKey = effectiveTheme(project.form).slice(0, 2);
       const destKey = (project.form.destination || "").slice(0, 2);
       const filtered = (kbHit.result || []).filter((k) => {
         const hay = `${k.title} ${k.content}`;

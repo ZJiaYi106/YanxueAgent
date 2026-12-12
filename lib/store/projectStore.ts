@@ -21,13 +21,12 @@ import {
   StudyDocument,
   Supplier,
   ToolCallLog,
-  isTeacherFreeMeal,
-  isTeacherFreeTicket,
+  effectiveTheme,
   normalizeTeacherFreePolicy,
 } from "@/types/project";
 import { calcDaysBetween, generateId } from "@/lib/utils";
 import { computeMissingRequiredFields } from "@/lib/agent/intake";
-import { computeBudgetSheet } from "@/lib/agent/tools/calcBudget";
+import { computeBudgetSheet, rebuildBudget, requiresLodging } from "@/lib/agent/tools/calcBudget";
 import {
   canonicalQuoteCategory,
   matchPriceQuotesToItems,
@@ -339,10 +338,12 @@ interface ProjectStoreState {
   updateExportPreferences: (patch: Partial<ExportPreferences>) => void;
   appendUserDirective: (directive: string) => void;
   setReview: (review: ReviewReport) => void;
+  invalidateReview: () => void;
   replaceCurrentProject: (updated: Project) => void;
 
   appendMessage: (msg: ChatMessage) => void;
   updateMessage: (msgId: string, patch: Partial<ChatMessage>) => void;
+  updateProjectMessage: (projectId: string, msgId: string, patch: Partial<ChatMessage>) => void;
   appendReasoningTrace: (trace: ReasoningTrace) => void;
   appendToolLogs: (logs: ToolCallLog[]) => void;
   appendReflectionLog: (log: ReflectionLog) => void;
@@ -425,7 +426,7 @@ function mergePendingQuantities(
     map.set(canonicalQuoteCategory(q.category), q);
   }
   for (const q of incoming) {
-    map.set(canonicalQuoteCategory(q.category), { category: q.category, quantity: q.quantity, unit: q.unit });
+    map.set(canonicalQuoteCategory(q.category), { ...q });
   }
   return Array.from(map.values());
 }
@@ -450,27 +451,31 @@ function mergePendingSuppliers(
 export function patchBudgetWithQuantities(
   budget: BudgetSheet,
   adjustments: QuantityAdjustment[],
-  stuCount: number
+  stuCount: number,
+  form?: IntakeForm
 ): { budget: BudgetSheet; matches: QuantityMatch[]; unmatched: QuantityAdjustment[] } {
   const { matches, unmatched } = matchQuantityAdjustmentsToItems(adjustments, budget.items);
   if (matches.length === 0) {
     return { budget, matches, unmatched };
   }
 
-  const qtyByItemId = new Map<string, { quantity: number; unit?: string | null }>();
-  matches.forEach((m) => qtyByItemId.set(m.itemId, { quantity: m.quantity, unit: m.unit }));
+  const qtyByItemId = new Map(matches.map(m => [m.itemId, m]));
 
   const items = budget.items.map((it) => {
     const q = qtyByItemId.get(it.id);
     if (!q) return it;
+    const meals = q.unit?.match(/(\d+)\s*餐/);
     return {
       ...it,
+      quantityBasis: q.quantityBasis ?? (meals ? "meals" as const : "manual" as const),
+      multiplier: q.multiplier ?? (meals ? Number(meals[1]) : undefined),
       quantity: q.quantity,
       unit: q.unit?.trim() || it.unit,
       subtotal: Math.round(it.unitPrice * q.quantity),
     };
   });
 
+  if (form) return { budget: rebuildBudget(form, { ...budget, items }), matches, unmatched };
   const total = items.reduce((s, i) => s + i.subtotal, 0);
   const headcount = Math.max(1, stuCount || 1);
   const perPerson = Math.round(total / headcount);
@@ -485,6 +490,14 @@ export function patchBudgetWithQuantities(
 
 const seedProject = createInitialProject();
 
+function sameInputs(a: Project, b: Project) {
+  return a.id === b.id && a.name === b.name && a.form === b.form && a.plan === b.plan &&
+    a.resources === b.resources && a.budget === b.budget && a.proposal === b.proposal &&
+    a.handbooks === b.handbooks && a.userDirectives === b.userDirectives &&
+    a.pendingPriceQuotes === b.pendingPriceQuotes && a.pendingQuantityAdjustments === b.pendingQuantityAdjustments &&
+    a.pendingSupplierDirectives === b.pendingSupplierDirectives;
+}
+
 export const useProjectStore = create<ProjectStoreState>()(
   persist(
     (set, get) => {
@@ -492,7 +505,12 @@ export const useProjectStore = create<ProjectStoreState>()(
         set((state) => {
           const idx = state.projects.findIndex((p) => p.id === state.currentProjectId);
           if (idx === -1) return state;
-          const updated = updater({ ...state.projects[idx], updatedAt: new Date().toISOString() });
+          const previous = state.projects[idx];
+          let updated = updater({ ...previous, updatedAt: new Date().toISOString() });
+          if (updated.id !== previous.id) return state;
+          if (updated.review === previous.review && (previous.review || previous.stepStatuses[6] === 'done') && !sameInputs(previous, updated)) {
+            updated = { ...updated, review: null, stepStatuses: { ...updated.stepStatuses, 6: 'stale' } };
+          }
           const nextProjects = [...state.projects];
           nextProjects[idx] = updated;
           return { projects: nextProjects };
@@ -607,10 +625,10 @@ export const useProjectStore = create<ProjectStoreState>()(
             if (
               (p.name === "未命名研学项目" || p.name.includes("研学项目")) &&
               nextForm.destination &&
-              nextForm.courseTheme
+              effectiveTheme(nextForm)
             ) {
               const schoolPrefix = nextForm.schoolName ? `${nextForm.schoolName}` : "";
-              nextName = `${schoolPrefix}赴${nextForm.destination}${nextForm.courseTheme}${nextForm.days}日研学`;
+              nextName = `${schoolPrefix}赴${nextForm.destination}${effectiveTheme(nextForm)}${nextForm.days}日研学`;
             }
 
             const nextStatuses = { ...p.stepStatuses };
@@ -643,135 +661,16 @@ export const useProjectStore = create<ProjectStoreState>()(
             let nextBudget = p.budget;
             if (nextBudget) {
               const stuCount = Math.max(1, nextForm.studentCount || 1);
-              const teaCount = Math.max(0, nextForm.teacherCount || 0);
-              const headcount = stuCount + teaCount;
-              const freeMeal = isTeacherFreeMeal(nextForm);
-              const freeTicket = isTeacherFreeTicket(nextForm);
-              const freeTrans = Boolean(nextForm.teacherFreeTransport);
-              const mealQty = freeMeal ? stuCount : headcount;
-              const ticketQty = freeTicket ? stuCount : headcount;
-              const transportQty = freeTrans ? stuCount : headcount;
-              const userBudgetTotal =
-                nextForm.budgetAmount > 0
-                  ? nextForm.budgetType === "per_person"
-                    ? nextForm.budgetAmount * stuCount
-                    : nextForm.budgetAmount
-                  : nextBudget.userBudgetTotal;
-
-              // 人数联动只更新「仍是自动派生值」的行：用户通过对话/手工指定的数量（如大巴4辆）不被冲掉
-              const oldStuCount = Math.max(1, p.form.studentCount || 1);
-              const oldTeaCount = Math.max(0, p.form.teacherCount || 0);
-              const oldHeadcount = oldStuCount + oldTeaCount;
-              const oldFreeMeal = isTeacherFreeMeal(p.form);
-              const oldFreeTicket = isTeacherFreeTicket(p.form);
-              const oldFreeTrans = Boolean(p.form.teacherFreeTransport);
-              const oldMealQty = oldFreeMeal ? oldStuCount : oldHeadcount;
-              const oldTicketQty = oldFreeTicket ? oldStuCount : oldHeadcount;
-              const oldTransportQty = oldFreeTrans ? oldStuCount : oldHeadcount;
-
-              const coreItems = nextBudget.items.map((it) => {
-                if (it.category.includes("门票") || it.category.includes("基地")) {
-                  if (it.quantity !== oldTicketQty) return it; // 用户已覆盖数量，保持
-                  return {
-                    ...it,
-                    quantity: ticketQty,
-                    note: freeTicket
-                      ? `已免 ${teaCount} 名老师门票${it.unitPrice > 0 ? "" : "，待填实际单价"}`
-                      : it.unitPrice > 0
-                      ? "已填实际单价"
-                      : "待填实际单价",
-                  };
-                }
-                if (it.category.includes("餐饮")) {
-                  if (it.quantity !== oldMealQty) return it;
-                  return {
-                    ...it,
-                    quantity: mealQty,
-                    note: freeMeal
-                      ? `已免 ${teaCount} 名老师餐饮${it.unitPrice > 0 ? "" : "，待填实际单价"}`
-                      : it.unitPrice > 0
-                      ? "已填实际单价"
-                      : "待填实际单价",
-                  };
-                }
-                if (it.category.includes("交通")) {
-                  if (it.quantity !== oldTransportQty) return it;
-                  return {
-                    ...it,
-                    quantity: transportQty,
-                    note: freeTrans
-                      ? `已免 ${teaCount} 名老师交通费${it.unitPrice > 0 ? "" : "，待填实际单价"}`
-                      : it.unitPrice > 0
-                      ? "已填实际单价"
-                      : "待填实际单价",
-                  };
-                }
-                if ((it.unit === "人" || it.unit === "套") && it.quantity === oldHeadcount) {
-                  return { ...it, quantity: headcount };
-                }
-                return it;
-              });
-
-              // 天数级联：行程天数变化时同步重建预算结构——住宿晚数与有无、讲师天数随天数走
-              const tripDays = Math.max(1, nextForm.days || calcDaysBetween(nextForm.startDate, nextForm.endDate) || 1);
-              const nights = Math.max(0, tripDays - 1);
-              let structItems = coreItems.map((it) => {
-                if (it.category.includes("住宿") && /（\d+晚）/.test(it.name)) {
-                  return { ...it, name: it.name.replace(/（\d+晚）/, `（${nights}晚）`) };
-                }
-                if ((it.category.includes("讲师") || it.category.includes("教官")) && it.unit === "天") {
-                  return { ...it, quantity: tripDays };
-                }
-                return it;
-              });
-              // 一日游移除住宿行（已填单价转入待应用队列，改回多日时自动恢复）；多日游缺住宿行则补建
-              let rescuedQuote: PriceQuote | null = null;
-              if (nights === 0 && structItems.some((it) => it.category.includes("住宿"))) {
-                const removed = structItems.find((it) => it.category.includes("住宿"));
-                structItems = structItems.filter((it) => !it.category.includes("住宿"));
-                if (removed && removed.unitPrice > 0) {
-                  rescuedQuote = { category: "住宿", unitPrice: removed.unitPrice };
-                }
-              } else if (nights > 0 && !structItems.some((it) => it.category.includes("住宿"))) {
-                const dest = nextForm.destination || "目的地";
-                structItems.splice(1, 0, {
-                  id: generateId("bi"),
-                  category: "住宿保障",
-                  name: `${dest}住宿（${nights}晚）`,
-                  unitPrice: 0,
-                  quantity: headcount,
-                  unit: "人",
-                  subtotal: 0,
-                  priceSource: "estimate",
-                  note: "待填实际单价",
-                });
-              }
-
-              // 新建住宿行出现时，待应用队列中恰有住宿单价 → 立即写入（结构级联与 pending 机制闭环）
+              const lodging = nextBudget.items.find(row => row.category.includes("住宿"));
+              nextBudget = rebuildBudget(nextForm, nextBudget, p.form);
               let pendingAfterRescue = p.pendingPriceQuotes;
-              if (rescuedQuote) {
-                pendingAfterRescue = mergePendingQuotes(pendingAfterRescue, [rescuedQuote]);
+              if (lodging?.unitPrice && !requiresLodging(nextForm)) {
+                pendingAfterRescue = mergePendingQuotes(pendingAfterRescue, [{ category: "住宿", unitPrice: lodging.unitPrice }]);
               }
-              if (nights > 0 && (pendingAfterRescue || []).length > 0) {
-                const patched = patchBudgetWithQuotes(
-                  computeBudgetSheet({
-                    items: structItems,
-                    headcount,
-                    billingHeadcount: stuCount,
-                    userBudget: userBudgetTotal,
-                  }),
-                  pendingAfterRescue || [],
-                  stuCount
-                );
+              if (pendingAfterRescue?.length) {
+                const patched = patchBudgetWithQuotes(nextBudget, pendingAfterRescue, stuCount);
                 nextBudget = patched.budget;
-                pendingAfterRescue = patched.unmatched.length > 0 ? patched.unmatched : undefined;
-              } else {
-                nextBudget = computeBudgetSheet({
-                  items: structItems,
-                  headcount,
-                  billingHeadcount: stuCount,
-                  userBudget: userBudgetTotal,
-                });
+                pendingAfterRescue = patched.unmatched.length ? patched.unmatched : undefined;
               }
               if (nextStatuses[3] !== "todo") {
                 nextStatuses[3] = nextBudget.diff > 0 ? "warning" : "done";
@@ -855,7 +754,7 @@ export const useProjectStore = create<ProjectStoreState>()(
             const pendingQty = p.pendingQuantityAdjustments || [];
             let nextPendingQty: typeof pendingQty = pendingQty;
             if (pendingQty.length > 0) {
-              const patchedQ = patchBudgetWithQuantities(nextBudget, pendingQty, stuCount);
+              const patchedQ = patchBudgetWithQuantities(nextBudget, pendingQty, stuCount, p.form);
               nextBudget = patchedQ.budget;
               nextPendingQty = patchedQ.unmatched;
             }
@@ -917,102 +816,14 @@ export const useProjectStore = create<ProjectStoreState>()(
           mutateCurrent((p) => {
             if (p.resources && p.budget) return p;
             const f = p.form;
-            const dest = f.destination || "目的地";
-            const days = Math.max(1, f.days || calcDaysBetween(f.startDate, f.endDate) || 1);
-            const nights = Math.max(0, days - 1);
             const stuCount = Math.max(1, f.studentCount || 1);
-            const teaCount = Math.max(0, f.teacherCount || 0);
-            const headcount = stuCount + teaCount;
-            const freeMeal = isTeacherFreeMeal(f);
-            const freeTicket = isTeacherFreeTicket(f);
-            const freeTrans = Boolean(f.teacherFreeTransport);
-            const mealQty = freeMeal ? stuCount : headcount;
-            const ticketQty = freeTicket ? stuCount : headcount;
-            const transportQty = freeTrans ? stuCount : headcount;
-            const userBudgetTotal =
-              f.budgetType === "per_person" ? (f.budgetAmount || 0) * stuCount : f.budgetAmount || 0;
 
             const nextResources: ResourceSelection = p.resources || {
               selections: [],
               matchedAt: new Date().toISOString(),
             };
 
-            const nextBudget: BudgetSheet =
-              p.budget ||
-              computeBudgetSheet({
-                items: [
-                  {
-                    category: "门票与基地课程",
-                    name: `${dest}研学场馆/基地（待勾选供应商）`,
-                    unitPrice: 0,
-                    quantity: ticketQty,
-                    unit: "人",
-                    priceSource: "estimate",
-                    note: freeTicket ? `已免 ${teaCount} 名老师门票，待填实际单价` : "待填实际单价",
-                  },
-                  ...(nights > 0
-                    ? [
-                        {
-                          category: "住宿保障",
-                          name: `${dest}住宿（${nights}晚）`,
-                          unitPrice: 0,
-                          quantity: headcount,
-                          unit: "人",
-                          priceSource: "estimate" as const,
-                          note: "待填实际单价",
-                        },
-                      ]
-                    : []),
-                  {
-                    category: "交通保障",
-                    name: "合作大巴车队（待勾选供应商）",
-                    unitPrice: 0,
-                    quantity: transportQty,
-                    unit: "人",
-                    priceSource: "estimate",
-                    note: freeTrans ? `已免 ${teaCount} 名老师交通费，待填实际单价` : "待填实际单价",
-                  },
-                  {
-                    category: "餐饮保障",
-                    name: "团队餐饮",
-                    unitPrice: 0,
-                    quantity: mealQty,
-                    unit: "人",
-                    priceSource: "estimate",
-                    note: freeMeal ? `已免 ${teaCount} 名老师餐饮，待填实际单价` : "待填实际单价",
-                  },
-                  {
-                    category: "讲师与教官",
-                    name: "带队教官/讲师（待勾选供应商）",
-                    unitPrice: 0,
-                    quantity: days,
-                    unit: "天",
-                    priceSource: "estimate",
-                    note: "待填实际单价",
-                  },
-                  {
-                    category: "安全保险",
-                    name: "研学专项保险（待勾选供应商）",
-                    unitPrice: 0,
-                    quantity: headcount,
-                    unit: "人",
-                    priceSource: "estimate",
-                    note: "待填实际保单单价",
-                  },
-                  {
-                    category: "研学物料",
-                    name: "研学物料与道具（待勾选供应商）",
-                    unitPrice: 0,
-                    quantity: headcount,
-                    unit: "套",
-                    priceSource: "estimate",
-                    note: "待填实际单价",
-                  },
-                ],
-                headcount,
-                billingHeadcount: stuCount,
-                userBudget: userBudgetTotal,
-              });
+            const nextBudget = p.budget || rebuildBudget(f);
 
             // 应用对话中先行给出、待预算表生成后自动写入的分项单价
             let finalBudget = nextBudget;
@@ -1025,7 +836,7 @@ export const useProjectStore = create<ProjectStoreState>()(
             // 数量指令同理
             let nextPendingQty = p.pendingQuantityAdjustments;
             if (!p.budget && (p.pendingQuantityAdjustments || []).length > 0) {
-              const patchedQ = patchBudgetWithQuantities(finalBudget, p.pendingQuantityAdjustments || [], stuCount);
+              const patchedQ = patchBudgetWithQuantities(finalBudget, p.pendingQuantityAdjustments || [], stuCount, p.form);
               finalBudget = patchedQ.budget;
               nextPendingQty = patchedQ.unmatched.length > 0 ? patchedQ.unmatched : undefined;
             }
@@ -1379,7 +1190,7 @@ export const useProjectStore = create<ProjectStoreState>()(
             }
 
             const stuCount = Math.max(1, p.form.studentCount || 1);
-            const patched = patchBudgetWithQuantities(p.budget, valid, stuCount);
+            const patched = patchBudgetWithQuantities(p.budget, valid, stuCount, p.form);
             result.applied = patched.matches;
             result.pending = patched.unmatched;
 
@@ -1497,6 +1308,7 @@ export const useProjectStore = create<ProjectStoreState>()(
                 ...it,
                 unitPrice,
                 quantity,
+                ...(patch.quantity !== undefined ? { quantityBasis: "manual" as const, multiplier: undefined } : {}),
                 subtotal: Math.round(unitPrice * quantity),
                 priceSource: unitPrice > 0 ? ("supplier" as const) : ("estimate" as const),
               };
@@ -1615,6 +1427,10 @@ export const useProjectStore = create<ProjectStoreState>()(
           });
         },
 
+        invalidateReview: () => {
+          mutateCurrent(p => ({ ...p, review: null, stepStatuses: { ...p.stepStatuses, 6: "stale" } }));
+        },
+
         setReview: (review) => {
           mutateCurrent((p) => ({
             ...p,
@@ -1644,6 +1460,24 @@ export const useProjectStore = create<ProjectStoreState>()(
           }));
         },
 
+        updateProjectMessage: (projectId, msgId, patch) => {
+          set((state) => {
+            const idx = state.projects.findIndex((p) => p.id === projectId);
+            if (idx < 0) return state;
+            const project = state.projects[idx];
+            if (!project.messages.some((message) => message.id === msgId)) return state;
+            const nextProjects = [...state.projects];
+            nextProjects[idx] = {
+              ...project,
+              updatedAt: new Date().toISOString(),
+              messages: project.messages.map((message) =>
+                message.id === msgId ? { ...message, ...patch } : message
+              ),
+            };
+            return { projects: nextProjects };
+          });
+        },
+
         appendReasoningTrace: (trace) => {
           mutateCurrent((p) => ({
             ...p,
@@ -1666,9 +1500,18 @@ export const useProjectStore = create<ProjectStoreState>()(
         },
 
         updateSettings: (patch) => {
-          set((state) => ({
-            settings: { ...state.settings, ...patch },
-          }));
+          set((state) => {
+            const settings = { ...state.settings, ...patch };
+            const rulesChanged = settings.primaryRatio !== state.settings.primaryRatio ||
+              settings.middleRatio !== state.settings.middleRatio ||
+              settings.maxDailyHoursPrimary !== state.settings.maxDailyHoursPrimary ||
+              settings.maxDailyHoursMiddle !== state.settings.maxDailyHoursMiddle;
+            if (!rulesChanged) return { settings };
+            const projects = state.projects.map((p): Project => p.review || p.stepStatuses[6] === "done"
+              ? { ...p, review: null, stepStatuses: { ...p.stepStatuses, 6: "stale" } }
+              : p);
+            return { settings, projects };
+          });
         },
 
         setLongTermMemories: (memories) => {
@@ -1874,3 +1717,27 @@ export const useProjectStore = create<ProjectStoreState>()(
     }
   )
 );
+
+// 项目切换（包括切走后再切回）立即作废旧请求；日志、步骤进度不属于业务输入。
+const pendingRequests = new Map<string, symbol>();
+useProjectStore.subscribe((state, previous) => {
+  if (state.currentProjectId !== previous.currentProjectId) pendingRequests.clear();
+});
+
+export function beginProjectRequest(scope: string) {
+  const state = useProjectStore.getState();
+  const project = state.getCurrentProject();
+  const token = Symbol(scope);
+  pendingRequests.set(scope, token);
+  const latest = () => pendingRequests.get(scope) === token;
+  return {
+    project, latest,
+    current(sent = project) {
+      const now = useProjectStore.getState();
+      const active = now.getCurrentProject();
+      return latest() && now.currentProjectId === project.id && now.settings === state.settings &&
+        (scope !== "chat" || sent.exportPreferences === active.exportPreferences) &&
+        sameInputs(sent, active) && sent.review === active.review;
+    },
+  };
+}

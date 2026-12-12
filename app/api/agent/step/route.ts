@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AppSettings, MemoryItem, Project } from "@/types/project";
+import { rebuildBudget } from "@/lib/agent/tools/calcBudget";
 import { generatePlanChecklist } from "@/lib/agent/planner";
 import { runPlanningReAct, runResourceMatchingReAct } from "@/lib/agent/reasoning";
 import {
@@ -92,33 +93,12 @@ export async function POST(req: NextRequest) {
       });
 
       // 用户已填价值保留：重建预算时，同类别行中用户手工/对话填写过的单价与数量不被冲掉
-      let mergedBudget = matchOut.budget;
-      const oldItems = project.budget?.items || [];
-      const userTouched = oldItems.filter((it) => it.unitPrice > 0);
-      if (userTouched.length > 0) {
-        const items = mergedBudget.items.map((newIt) => {
-          const old = userTouched.find((o) => o.category === newIt.category);
-          if (!old) return newIt;
-          const quantity = old.quantity !== newIt.quantity && old.quantity > 0 ? old.quantity : newIt.quantity;
-          return {
-            ...newIt,
-            unitPrice: old.unitPrice,
-            quantity,
-            subtotal: Math.round(old.unitPrice * quantity),
-            priceSource: old.priceSource,
-            note: old.note && !/待填实际单价/.test(old.note) ? old.note : newIt.note,
-          };
-        });
-        const total = items.reduce((s, i) => s + i.subtotal, 0);
-        const headcount = Math.max(1, project.form.studentCount || 1);
-        mergedBudget = {
-          ...mergedBudget,
-          items,
-          total,
-          perPerson: Math.round(total / headcount),
-          diff: total > 0 && mergedBudget.userBudgetTotal > 0 ? total - mergedBudget.userBudgetTotal : 0,
-          suggestions: [],
-        };
+      const mergedBudget = project.budget ? rebuildBudget(project.form, project.budget) : matchOut.budget;
+      if (project.budget) {
+        for (const row of mergedBudget.items) {
+          const fresh = matchOut.budget.items.find(item => item.category === row.category);
+          if (fresh) row.name = fresh.name;
+        }
       }
 
       const tempProj: Project = {

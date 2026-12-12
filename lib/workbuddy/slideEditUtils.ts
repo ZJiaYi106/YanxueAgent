@@ -87,19 +87,17 @@ export function extractSlideNumbersFromText(rawText: string): number[] {
   )) {
     const start = parseSlideNumToken(m[1]);
     const end = parseSlideNumToken(m[2]);
-    if (start && end && start >= 1 && end >= start && end - start <= 20) {
-      for (let k = start; k <= end; k++) {
-        found.push({ index: (m.index ?? 0) + (k - start) * 0.01, num: k });
-      }
+    if (!start || !end || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start || end - start > 200) return [0];
+    for (let k = start; k <= end; k++) {
+      found.push({ index: (m.index ?? 0) + (k - start) * 0.01, num: k });
     }
   }
   for (const m of Array.from(text.matchAll(/\bP\s*0?(\d{1,2})\s*(?:到|至|-|~|—)\s*P?\s*0?(\d{1,2})\b/gi))) {
     const start = parseInt(m[1], 10);
     const end = parseInt(m[2], 10);
-    if (start >= 1 && end >= start && end - start <= 20) {
-      for (let k = start; k <= end; k++) {
-        found.push({ index: (m.index ?? 0) + (k - start) * 0.01, num: k });
-      }
+    if (start < 1 || end < start || end - start > 200) return [0];
+    for (let k = start; k <= end; k++) {
+      found.push({ index: (m.index ?? 0) + (k - start) * 0.01, num: k });
     }
   }
 
@@ -109,21 +107,18 @@ export function extractSlideNumbersFromText(rawText: string): number[] {
       /(?<![\d一二三四五六七八九十\-~—–到至])(?:第\s*)?([一二三四五六七八九十\d]+(?:\s*[、,，和与及]\s*(?:第\s*)?[一二三四五六七八九十\d]+)*)\s*[页张幅]/g
     )
   )) {
+    if (text.slice(0, m.index).endsWith("最后") && m[1] === "一") continue;
     const tokens = m[1].split(/[、,，和与及]+/).map((s: string) => s.replace(/第/g, "").trim());
     tokens.forEach((tok: string, idx: number) => {
       const n = parseSlideNumToken(tok);
-      if (n && n >= 1 && n <= 30) {
-        found.push({ index: (m.index ?? 0) + idx * 0.01, num: n });
-      }
+      found.push({ index: (m.index ?? 0) + idx * 0.01, num: n ?? 0 });
     });
   }
 
   // 5. 单独 P1 / P08 写法
-  for (const m of Array.from(text.matchAll(/\bP\s*0?(\d{1,2})\b/gi))) {
+  for (const m of Array.from(text.matchAll(/\bP\s*0?(\d+)\b/gi))) {
     const n = parseInt(m[1], 10);
-    if (n >= 1 && n <= 30) {
-      found.push({ index: m.index ?? 0, num: n });
-    }
+    found.push({ index: m.index ?? 0, num: n });
   }
 
   found.sort((a, b) => a.index - b.index);
@@ -144,21 +139,17 @@ export function extractSlideNumbersFromText(rawText: string): number[] {
  * - -3 -> 全部页面 (1 .. totalSlides)
  */
 export function resolveSlideIndices(slideNumbers: number[], totalSlides: number): number[] {
+  if (totalSlides < 1 || slideNumbers.some(n => !Number.isInteger(n) || n === 0 || n < -3 || n > totalSlides || (n === -2 && totalSlides <= 2))) return [];
   const out: number[] = [];
   const pushUnique = (n: number) => {
-    const clamped = Math.max(1, Math.min(totalSlides, n));
-    if (!out.includes(clamped)) out.push(clamped);
+    if (!out.includes(n)) out.push(n);
   };
 
   for (const raw of slideNumbers) {
     if (raw === -1) {
       pushUnique(totalSlides);
     } else if (raw === -2) {
-      if (totalSlides <= 2) {
-        for (let i = 1; i <= totalSlides; i++) pushUnique(i);
-      } else {
-        for (let i = 2; i <= totalSlides - 1; i++) pushUnique(i);
-      }
+      for (let i = 2; i <= totalSlides - 1; i++) pushUnique(i);
     } else if (raw === -3) {
       for (let i = 1; i <= totalSlides; i++) pushUnique(i);
     } else {

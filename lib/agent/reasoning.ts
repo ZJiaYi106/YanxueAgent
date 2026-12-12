@@ -10,9 +10,9 @@ import {
   Supplier,
   SupplierSelectionItem,
   ToolCallLog,
-  isTeacherFreeMeal,
-  isTeacherFreeTicket,
+  effectiveTheme,
 } from "@/types/project";
+import { rebuildBudget } from "./tools/calcBudget";
 import { calcDaysBetween, generateId } from "@/lib/utils";
 import {
   ConnectorRuntimeConfig,
@@ -165,7 +165,7 @@ export async function runPlanningReAct(params: {
       startDate: params.form.startDate,
       endDate: params.form.endDate,
       days: params.form.days,
-      courseTheme: params.form.courseTheme === "其它" ? params.form.customTheme : params.form.courseTheme,
+      courseTheme: effectiveTheme(params.form),
       transport: params.form.transport,
       budgetType: params.form.budgetType,
       budgetAmount: params.form.budgetAmount,
@@ -403,13 +403,9 @@ export async function runResourceMatchingReAct(params: {
 
   const dest = (params.form.destination || "").trim();
   const days = Math.max(1, params.form.days || calcDaysBetween(params.form.startDate, params.form.endDate) || 1);
-  const nights = Math.max(0, days - 1);
   const stuCount = Math.max(0, params.form.studentCount || 0);
   const teaCount = Math.max(0, params.form.teacherCount || 0);
   const headcount = stuCount + teaCount;
-  const freeMeal = isTeacherFreeMeal(params.form);
-  const freeTicket = isTeacherFreeTicket(params.form);
-  const freeTransport = Boolean(params.form.teacherFreeTransport);
 
   const userBudgetTotal =
     params.form.budgetType === "per_person"
@@ -442,79 +438,7 @@ export async function runResourceMatchingReAct(params: {
   });
 
   // Round 2: 构建中性分项预算录入表（不预填供应商名称、不虚构任何单价；用户勾选对应类别供应商后自动同步单位名称）
-  const mealQty = freeMeal ? stuCount : headcount;
-  const ticketQty = freeTicket ? stuCount : headcount;
-  const transportQty = freeTransport ? stuCount : headcount;
-
-  const rawBudgetItems = [
-    {
-      category: "门票与基地课程",
-      name: `${dest || "目标"}研学场馆/基地（待勾选供应商）`,
-      unitPrice: 0,
-      quantity: ticketQty,
-      unit: "人",
-      priceSource: "estimate" as const,
-      note: freeTicket ? `已免 ${teaCount} 名老师门票，待填实际单价` : "待填实际单价",
-    },
-    ...(nights > 0
-      ? [
-          {
-            category: "住宿保障",
-            name: `${dest || "目的地"}住宿（${nights}晚）`,
-            unitPrice: 0,
-            quantity: headcount,
-            unit: "人",
-            priceSource: "estimate" as const,
-            note: "待填实际单价",
-          },
-        ]
-      : []),
-    {
-      category: "交通保障",
-      name: "合作大巴车队（待勾选供应商）",
-      unitPrice: 0,
-      quantity: transportQty,
-      unit: "人",
-      priceSource: "estimate" as const,
-      note: freeTransport ? `已免 ${teaCount} 名老师交通费，待填实际单价` : "待填实际单价",
-    },
-    {
-      category: "餐饮保障",
-      name: "团队餐饮",
-      unitPrice: 0,
-      quantity: mealQty,
-      unit: "人",
-      priceSource: "estimate" as const,
-      note: freeMeal ? `已免 ${teaCount} 名老师餐饮，待填实际单价` : "待填实际单价",
-    },
-    {
-      category: "讲师与教官",
-      name: "带队教官/讲师（待勾选供应商）",
-      unitPrice: 0,
-      quantity: days,
-      unit: "天",
-      priceSource: "estimate" as const,
-      note: "待填实际单价",
-    },
-    {
-      category: "安全保险",
-      name: "研学专项保险（待勾选供应商）",
-      unitPrice: 0,
-      quantity: headcount,
-      unit: "人",
-      priceSource: "estimate" as const,
-      note: "待填实际保单单价",
-    },
-    {
-      category: "研学物料",
-      name: "研学物料与道具（待勾选供应商）",
-      unitPrice: 0,
-      quantity: headcount,
-      unit: "套",
-      priceSource: "estimate" as const,
-      note: "待填实际单价",
-    },
-  ];
+  const rawBudgetItems = rebuildBudget(params.form).items;
 
   const budgetCall = await registry.call<BudgetSheet>(
     "calc_budget",

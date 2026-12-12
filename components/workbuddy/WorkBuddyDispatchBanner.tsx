@@ -26,14 +26,13 @@ interface WorkBuddyDispatchBannerProps {
   onDismiss?: () => void;
 }
 
-export function buildWorkBuddyLoopCommand(pendingTaskFilePath: string, inboxDir: string): string {
-  return `/loop 15s 检查待办任务单 ${pendingTaskFilePath}（或调用 MCP 工具 get_pending_workbuddy_task）。若 status 为 pending/dispatched，请读取任务书并按要求生成对应格式的《研学方案》或《研学手册》保存到 ${inboxDir}（或调用 push_study_tour_proposal / push_study_tour_handbook 推送），然后调用 complete_workbuddy_task 标记完成；若无新待办则直接回复 NO_PENDING_TASK。`;
+export function buildWorkBuddyLoopCommand(pendingTaskFilePath: string): string {
+  return `/loop 15s 调用 MCP 工具 get_pending_workbuddy_task 接单，或检查 ${pendingTaskFilePath} 中 mode 为 task_queue、status 为 pending/dispatched 的任务。使用该任务的 jobId 读取专属任务书，按版本和格式逐份携带 jobId 调用 push_study_tour_proposal 或 push_study_tour_handbook 回传。不要直接写入收件箱。全部交齐后调用 complete_workbuddy_task；无新待办则回复 NO_PENDING_TASK。`;
 }
 
 export function WorkBuddyDispatchBanner({
   job,
   pendingTaskFilePath = "workbuddy-sync/tasks/pending-task.json",
-  inboxDir = "workbuddy-sync/inbox",
   onOpenConfig,
   onSyncSession,
   onCancelJob,
@@ -172,7 +171,7 @@ export function WorkBuddyDispatchBanner({
               <button
                 type="button"
                 onClick={() =>
-                  copyText("loop", buildWorkBuddyLoopCommand(pendingTaskFilePath, inboxDir))
+                  copyText("loop", buildWorkBuddyLoopCommand(pendingTaskFilePath))
                 }
                 className="liquid-btn-sky inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold"
                 title="在 WorkBuddy 中发送一次即可开启全自动定时监听接单"

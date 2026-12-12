@@ -27,6 +27,7 @@ const CONTEXT_DIR = path.join(SYNC_DIR, "context");
 const TASKS_DIR = path.join(SYNC_DIR, "tasks");
 const PENDING_TASK_PATH = path.join(TASKS_DIR, "pending-task.json");
 const JOBS_PATH = path.join(TASKS_DIR, "jobs.json");
+import { withFileLock, writeArtifact, deliveryProgress, deliveryTargets } from "../lib/workbuddy/artifactWriter.cjs";
 const MANIFEST_PATH = path.join(SYNC_DIR, ".manifest.json");
 const WEB_BASE = (process.env.STUDY_TOUR_WEB_URL || "http://localhost:3000").replace(/\/$/, "");
 
@@ -48,20 +49,39 @@ async function readJobs() {
 
 async function writeJobs(jobs) {
   await ensureDirs();
-  await fs.writeFile(JOBS_PATH, JSON.stringify(jobs.slice(0, 25), null, 2), "utf-8");
+  const tmpPath = `${JOBS_PATH}.${process.pid}.tmp`;
+  await fs.writeFile(tmpPath, JSON.stringify(jobs.slice(0, 25), null, 2), "utf-8");
+  await fs.rename(tmpPath, JOBS_PATH);
 }
 
 async function updateJobState(jobId, status, detail) {
+  await ensureDirs();
+  return withFileLock(JOBS_PATH, () => updateLockedJobState(jobId, status, detail));
+}
+
+async function updateLockedJobState(jobId, status, detail) {
   const jobs = await readJobs();
+  let outputFileNames;
+  if (status === "completed") {
+    const job = jobs.find(j => j.id === jobId);
+    if (!job) throw new Error("未找到对应任务");
+    const files = new Set(await fs.readdir(INBOX_DIR));
+    const artifacts = Object.values((await readManifest()).records).filter(r => files.has(r.fileName))
+      .map(r => ({...r, format: path.extname(r.fileName).slice(1).toLowerCase()}));
+    const progress = deliveryProgress(job, artifacts);
+    if (!progress.complete) throw new Error("该任务的目标版本或文件格式尚未到齐");
+    outputFileNames = progress.outputFileNames;
+  }
   const now = new Date().toISOString();
   let updatedJob = null;
   const next = jobs.map((j) => {
     if (j.id !== jobId) return j;
+    if (status === "running" && !["pending", "dispatched"].includes(j.status)) return j;
     updatedJob = {
       ...j,
       status,
       updatedAt: now,
-      ...(status === "completed" ? { completedAt: now } : {}),
+      ...(status === "completed" ? { completedAt: now, outputFileNames } : {}),
       ...(detail ? { detail } : {}),
     };
     return updatedJob;
@@ -69,17 +89,12 @@ async function updateJobState(jobId, status, detail) {
   if (updatedJob) {
     await writeJobs(next);
     const active = next.find((j) => j.status === "pending" || j.status === "dispatched" || j.status === "running");
-    await fs.writeFile(
-      PENDING_TASK_PATH,
-      JSON.stringify(
-        active
-          ? { status: active.status, updatedAt: now, task: active }
-          : { status: updatedJob.status, updatedAt: now, task: updatedJob },
-        null,
-        2
-      ),
-      "utf-8"
-    );
+    const task = active || updatedJob;
+    const tmpPath = `${PENDING_TASK_PATH}.${process.pid}.tmp`;
+    await fs.writeFile(tmpPath, JSON.stringify({
+      status: task.status, updatedAt: now, task: { ...task, jobId: task.id },
+    }, null, 2), "utf-8");
+    await fs.rename(tmpPath, PENDING_TASK_PATH);
   }
   return updatedJob;
 }
@@ -94,23 +109,25 @@ async function readManifest() {
   }
 }
 
-async function writeManifest(m) {
+async function saveDeliverable({ target, title, fileName, content, localFilePath, jobId, projectId }) {
   await ensureDirs();
-  await fs.writeFile(MANIFEST_PATH, JSON.stringify(m, null, 2), "utf-8");
-}
+  const ext = localFilePath ? path.extname(localFilePath).toLowerCase() || ".md" : ".md";
+  if (jobId) {
+    const job = (await readJobs()).find(j => j.id === jobId);
+    if (!job || !deliveryTargets(job.target).includes(target) || (projectId && projectId !== job.projectId) ||
+        (job.formats?.length && !job.formats.includes(ext.slice(1)))) {
+      throw new Error("任务、项目、目标或格式不匹配");
+    }
+    projectId = job.projectId;
+  }
+  if (!projectId) throw new Error("请提供 jobId 或明确的 projectId");
 
-async function saveDeliverable({ target, title, fileName, content, localFilePath }) {
-  await ensureDirs();
-
-  let ext = ".md";
   let rawBytes = null;
 
   if (localFilePath) {
     const resolvedSrc = path.resolve(localFilePath);
-    ext = path.extname(resolvedSrc).toLowerCase() || ".md";
     rawBytes = await fs.readFile(resolvedSrc);
   } else if (typeof content === "string" && content.trim()) {
-    ext = ".md";
     rawBytes = Buffer.from(content, "utf-8");
   } else {
     throw new Error("请提供 content（Markdown文本）或 localFilePath（本地 .docx/.pptx/.pdf/.md 文件路径）");
@@ -129,20 +146,9 @@ async function saveDeliverable({ target, title, fileName, content, localFilePath
     ? path.basename(localFilePath)
     : `${defaultPrefix}${ext}`;
   const safeBase = baseName.replace(/[\\/:*?"<>|]/g, "_");
-  const finalName = safeBase.toLowerCase().endsWith(ext) ? safeBase : `${safeBase}${ext}`;
+  const name = safeBase.toLowerCase().endsWith(ext) ? safeBase : `${safeBase}${ext}`;
+  const finalName = await writeArtifact(MANIFEST_PATH, INBOX_DIR, name, rawBytes, { target, title, source: "mcp", projectId, jobId });
   const destPath = path.join(INBOX_DIR, finalName);
-
-  await fs.writeFile(destPath, rawBytes);
-
-  const manifest = await readManifest();
-  manifest.records[finalName] = {
-    fileName: finalName,
-    target,
-    title: title || finalName.replace(/\.[^.]+$/, ""),
-    source: "mcp",
-    updatedAt: new Date().toISOString(),
-  };
-  await writeManifest(manifest);
 
   return { finalName, destPath, sizeBytes: rawBytes.length };
 }
@@ -154,7 +160,7 @@ const TOOLS = [
       "读取「研学Agent」网页端当前项目的需求表单（学校、年级、人数、目的地、日期、预算、老师减免政策）、规划清单与商库报价明细。",
     inputSchema: {
       type: "object",
-      properties: {},
+      properties: { jobId: { type: "string", description: "派发任务 ID" } },
     },
   },
   {
@@ -164,6 +170,8 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
+        jobId: { type: "string", description: "接单后必须携带的任务 ID" },
+        projectId: { type: "string", description: "非派发任务的项目 ID" },
         title: { type: "string", description: "方案标题" },
         fileName: { type: "string", description: "可选文件名，如 北京科技创新研学方案.pptx" },
         content: { type: "string", description: "Markdown 格式的研学方案正文（与 localFilePath 二选一）" },
@@ -186,6 +194,8 @@ const TOOLS = [
           enum: ["student", "teacher"],
           description: "手册版本：student（学生版）或 teacher（教师带队版）",
         },
+        jobId: { type: "string", description: "接单后必须携带的任务 ID" },
+        projectId: { type: "string", description: "非派发任务的项目 ID" },
         title: { type: "string", description: "手册标题" },
         fileName: { type: "string", description: "可选文件名，如 学生研学手册.docx" },
         content: { type: "string", description: "Markdown 格式的手册内容（推荐用 --- 分页）" },
@@ -232,6 +242,11 @@ const TOOLS = [
 
 async function handleToolCall(name, args = {}) {
   if (name === "get_study_tour_project") {
+    if (args.jobId) {
+      const job = (await readJobs()).find(j => j.id === args.jobId);
+      if (!job?.briefMdPath) throw new Error("未找到该任务的专属任务书");
+      return { content: [{ type: "text", text: await fs.readFile(job.briefMdPath, "utf8") }] };
+    }
     try {
       const res = await fetch(`${WEB_BASE}/api/workbuddy/context`);
       if (res.ok) {
@@ -264,6 +279,7 @@ async function handleToolCall(name, args = {}) {
   if (name === "push_study_tour_proposal") {
     const saved = await saveDeliverable({
       target: "proposal",
+      jobId: args.jobId, projectId: args.projectId,
       title: args.title,
       fileName: args.fileName,
       content: args.content,
@@ -283,6 +299,7 @@ async function handleToolCall(name, args = {}) {
     const target = args.version === "teacher" ? "handbook_teacher" : "handbook_student";
     const saved = await saveDeliverable({
       target,
+      jobId: args.jobId, projectId: args.projectId,
       title: args.title,
       fileName: args.fileName,
       content: args.content,
@@ -301,11 +318,12 @@ async function handleToolCall(name, args = {}) {
   if (name === "get_pending_workbuddy_task") {
     await ensureDirs();
     const jobs = await readJobs();
-    const pending = jobs.find((j) => j.status === "pending" || j.status === "dispatched");
+    const pending = jobs.find((j) => j.mode === "task_queue" && (j.status === "pending" || j.status === "dispatched"));
     if (!pending) {
       return { content: [{ type: "text", text: "NO_PENDING_TASK" }] };
     }
-    await updateJobState(pending.id, "running", "WorkBuddy 已通过 MCP 接单，正在生成交付文件...");
+    const claimed = await updateJobState(pending.id, "running", "WorkBuddy 已通过 MCP 接单，正在生成交付文件...");
+    if (!claimed) return { content: [{ type: "text", text: "NO_PENDING_TASK" }] };
     return {
       content: [
         {
@@ -316,7 +334,10 @@ async function handleToolCall(name, args = {}) {
             `- 项目名称: ${pending.projectName}`,
             `- 生成目标: ${pending.target}`,
             `- 期望格式: ${(pending.formats || []).join(", ")}`,
-            `- 回传收件箱目录: ${INBOX_DIR}`,
+            `- 项目 ID: ${claimed.projectId}`,
+            `- 任务书 Markdown: ${claimed.briefMdPath || "未提供"}`,
+            `- 任务书 JSON: ${claimed.briefJsonPath || "未提供"}`,
+            `- 请携带 jobId=${claimed.id} 回传，勿直接写入收件箱。`,
             "",
             `--- 执行指令 ---`,
             pending.prompt,

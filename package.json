@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test:audit": "node scripts/test-audit-offline.cjs",
     "test:pptx-additions": "node scripts/test-pptx-surgical-additions.mjs && node scripts/test-pptx-surgical-e2e-mocked-llm.mjs"
   },
   "dependencies": {

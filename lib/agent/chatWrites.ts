@@ -8,6 +8,8 @@ import { canonicalQuoteCategory, matchPriceQuotesToItems, PriceQuote, quoteMatch
  */
 
 export interface QuantityAdjustment {
+  quantityBasis?: BudgetItem["quantityBasis"];
+  multiplier?: number;
   category: string;
   quantity: number;
   unit?: string | null;
@@ -119,6 +121,8 @@ function valuesEqual(a: unknown, b: unknown): boolean {
 /* ---------------- 数量指令匹配 ---------------- */
 
 export interface QuantityMatch {
+  quantityBasis?: BudgetItem["quantityBasis"];
+  multiplier?: number;
   itemId: string;
   itemName: string;
   itemCategory: string;
@@ -147,6 +151,8 @@ export function matchQuantityAdjustmentsToItems(
         itemCategory: it.category,
         quantity: adj.quantity,
         unit: adj.unit,
+        quantityBasis: adj.quantityBasis,
+        multiplier: adj.multiplier,
         quoteCategory: adj.category,
       });
     }
@@ -305,6 +311,34 @@ export function buildChatWritePlan(project: Project, extracted: ExtractionLike):
   }
   delete normalizedExtracted.teacherFreeMealTicket;
 
+  // 枚举外自由主题自动归一到 courseTheme="其它" + customTheme，避免 Step1 下拉框无匹配选项呈未选中态
+  const STANDARD_THEMES = new Set([
+    "科技创新",
+    "传统文化",
+    "红色教育",
+    "自然生态",
+    "劳动教育",
+    "地理地质",
+    "职业体验",
+    "国防教育",
+    "其它",
+  ]);
+  if (
+    typeof normalizedExtracted.courseTheme === "string" &&
+    normalizedExtracted.courseTheme.trim() &&
+    !STANDARD_THEMES.has(normalizedExtracted.courseTheme.trim())
+  ) {
+    const rawTheme = normalizedExtracted.courseTheme.trim();
+    if (rawTheme === "其他") {
+      normalizedExtracted.courseTheme = "其它";
+    } else {
+      normalizedExtracted.courseTheme = "其它";
+      if (!normalizedExtracted.customTheme) {
+        normalizedExtracted.customTheme = rawTheme;
+      }
+    }
+  }
+
   // 1. 表单字段
   const formPatch: Partial<IntakeForm> = {};
   for (const [k, v] of Object.entries(normalizedExtracted)) {
@@ -381,8 +415,8 @@ export function buildChatWritePlan(project: Project, extracted: ExtractionLike):
   if (extractedDays && !formPatch.endDate) {
     const baseStart = (formPatch.startDate as string) || project.form.startDate;
     if (baseStart && /^\d{4}-\d{2}-\d{2}$/.test(baseStart)) {
-      const d = new Date(`${baseStart}T00:00:00`);
-      d.setDate(d.getDate() + extractedDays - 1);
+      const d = new Date(`${baseStart}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + extractedDays - 1);
       const derived = d.toISOString().slice(0, 10);
       if (derived !== project.form.endDate) {
         formPatch.endDate = derived;

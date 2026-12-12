@@ -72,8 +72,8 @@ export const IntakeExtractionSchema = z.object({
         z.object({
           category: z.string(),
           unitPrice: z.number(),
-          /** 计价单位基准：per_person=按人头（数量跟随师生人数联动）；flat=一口价（全团一场/项，数量1）；per_unit=按套/辆/间等单位计价（数量以用户指定为准） */
-          pricingBasis: z.enum(["per_person", "flat", "per_unit"]),
+          /** 计价单位基准：per_person=按人头；per_person_meal=按每人每餐（乘以行程总餐次）；per_day=按天计费（如讲师每天1200，乘以行程天数）；flat=全团一口价（数量1项）；per_unit=按套/辆/间等单位计价 */
+          pricingBasis: z.enum(["per_person", "per_person_meal", "per_day", "flat", "per_unit"]),
         })
       )
       .nullable()

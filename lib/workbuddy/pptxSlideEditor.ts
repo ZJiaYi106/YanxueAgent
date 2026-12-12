@@ -3,7 +3,7 @@ import path from "path";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
 import { z } from "zod";
-import { ChatMessage, Project } from "@/types/project";
+import { ChatMessage, Project, effectiveTheme } from "@/types/project";
 import { callLLMJson, LLMRuntimeConfig, resolveLLMConfig } from "@/lib/agent/llm";
 import {
   generateSingleImageToFile,
@@ -193,10 +193,7 @@ async function generatePhotosForEditedSlide(params: {
   const photoDna = buildDocumentaryPhotoDna(normalizedInstruction, photoMode);
 
   const dest = project.form.destination || "北京";
-  const theme =
-    project.form.courseTheme === "其它"
-      ? project.form.customTheme || "科技创新"
-      : project.form.courseTheme || "科技创新";
+  const theme = effectiveTheme(project.form) || "科技创新";
   const gradeStr = project.form.grades.join("、") || "中小学生";
 
   const layout = spec.layout || "cards_3_col";
@@ -1148,8 +1145,7 @@ export async function editPptxSlideContent(params: {
     throw new Error(`文件「${targetFile.fileName}」中未找到有效幻灯片。`);
   }
 
-  const resolvedSlideIdx =
-    slideNumber === -1 ? totalSlides : Math.max(1, Math.min(totalSlides, slideNumber));
+  const resolvedSlideIdx = slideNumber === -1 ? totalSlides : slideNumber;
 
   const isCoverSlide = resolvedSlideIdx === 1;
   const isEndingSlide = resolvedSlideIdx === totalSlides && totalSlides > 1;
@@ -1163,16 +1159,6 @@ export async function editPptxSlideContent(params: {
   const origRelsPath = targetSlidePart.relsPath;
   const origSlideXml = (await targetZip.files[origSlideXmlPath]?.async("string")) || "";
   const origRelsXml = (await targetZip.files[origRelsPath]?.async("string")) || "";
-
-  // 覆写前自动保存原页快照，支持随时一键撤销还原！
-  if (origSlideXml) {
-    await backupSlideSnapshot({
-      fileName: targetFile.fileName,
-      slideIndex: resolvedSlideIdx,
-      slideXml: origSlideXml,
-      relsXml: origRelsXml,
-    });
-  }
 
   const origShapeCount =
     (origSlideXml.match(/<p:sp\b/g) || []).length +
@@ -1276,7 +1262,7 @@ ${NATURAL_COPYWRITING_RULES}
 - 项目名称：${project.name}
 - 学校与人数：${project.form.schoolName || "待定"}（${project.form.grades.join("、")}，${project.form.studentCount}生+${project.form.teacherCount}师）
 - 路线与日期：${project.form.departure || "待定"} → ${project.form.destination || "待定"} ｜ ${project.form.startDate || "待定"} ｜ ${project.form.days}天
-- 课程主线：${project.form.courseTheme || "综合实践"}
+- 课程主线：${effectiveTheme(project.form) || "综合实践"}
 - 已定研学目标：
 ${objectivesText || "（无）"}
 
@@ -1370,7 +1356,7 @@ ${normalizedInstruction}
     slideHeightIn,
     slideIndex: resolvedSlideIdx,
     totalSlides,
-    projectFooterLeft: `${project.form.schoolName || project.name} · ${project.form.courseTheme || "研学实践"}`,
+    projectFooterLeft: `${project.form.schoolName || project.name} · ${effectiveTheme(project.form) || "研学实践"}`,
     orgName: orgName || readServerOrgProfile().orgName || "",
     generatedPhotosBase64,
     existingImagesBase64,
@@ -1412,6 +1398,10 @@ ${normalizedInstruction}
     targetZip.file(origRelsPath, newRelsXml);
   }
 
+  await backupSlideSnapshot({
+    fileName: targetFile.fileName, slideIndex: resolvedSlideIdx, slideXml: origSlideXml, relsXml: origRelsXml,
+    editedZip: targetZip, part: targetSlidePart,
+  });
   const outBuf = await targetZip.generateAsync({
     type: "nodebuffer",
     compression: "DEFLATE",
@@ -1467,7 +1457,7 @@ export async function editMultiplePptxSlides(params: {
 }): Promise<EditPptxSlideResult[]> {
   const results: EditPptxSlideResult[] = [];
   const seenResolved = new Set<number>();
-  const needsExpand = params.slideNumbers.some((n) => n === -2 || n === -3);
+  const needsExpand = params.slideNumbers.length > 1 || params.slideNumbers.some(n => n < 0);
   const targets = needsExpand
     ? resolveSlideIndices(
         params.slideNumbers,
@@ -1475,6 +1465,7 @@ export async function editMultiplePptxSlides(params: {
       )
     : params.slideNumbers;
 
+  if (!targets.length) throw new Error("目标页码超出范围");
   for (const rawNum of targets) {
     const res = await editPptxSlideContent({
       project: params.project,

@@ -7,8 +7,9 @@ import {
   WorkBuddyTarget,
   WorkBuddyWmaChatProtocol,
 } from "@/types/workbuddy";
-import { inferTargetFromNameAndText, saveWorkBuddyArtifact } from "./bridge";
-import { describeDispatchTarget, getServerEnvWmaStatus, updateDispatchJobStatus } from "./jobs";
+import { inferTargetFromNameAndText, saveWorkBuddyArtifact, scanWorkBuddyInbox } from "./bridge";
+import { describeDispatchTarget, getServerEnvWmaStatus, readDispatchJobs, updateDispatchJobStatus } from "./jobs";
+import { deliveryProgress } from "./artifactWriter.cjs";
 
 export { getServerEnvWmaStatus } from "./jobs";
 
@@ -526,6 +527,7 @@ async function sendWmaSessionPrompt(params: {
  * 4. 列出并下载指定会话产出的真实文件（Artifacts）到本地收件箱
  */
 export async function syncWmaSessionArtifacts(params: {
+  jobId?: string;
   cfg: WmaResolvedConfig;
   sessionId: string;
   projectName: string;
@@ -665,6 +667,7 @@ export async function syncWmaSessionArtifacts(params: {
       base64: buf.toString("base64"),
       source: "enterprise_wma",
       projectId,
+      jobId: params.jobId,
     });
     savedArtifacts.push(saved);
     await onLog?.(`✓ 已拉取真实产物至本地画布：${saved.fileName}（${(buf.length / 1024).toFixed(1)} KB）`);
@@ -710,6 +713,7 @@ export async function syncWmaSessionArtifacts(params: {
       content: textToSave,
       source: "enterprise_wma",
       projectId,
+      jobId: params.jobId,
     });
     savedArtifacts.push(saved);
     await onLog?.(`✓ 已将 WorkBuddy 企业版生成的正文保存为 ${saved.fileName} 并在画布渲染`);
@@ -759,6 +763,7 @@ export function runWmaGenerationInBackground(params: {
       );
 
       const { artifacts } = await syncWmaSessionArtifacts({
+        jobId,
         cfg,
         sessionId: session.sessionId,
         projectName,
@@ -770,13 +775,17 @@ export function runWmaGenerationInBackground(params: {
       });
 
       if (artifacts.length > 0) {
-        const names = artifacts.map((a) => a.fileName);
+        const job = (await readDispatchJobs()).find(j => j.id === jobId);
+        if (!job) return;
+        const files = (await scanWorkBuddyInbox()).artifacts.filter(a => a.jobId === jobId && a.projectId === job.projectId);
+        const names = files.map(a => a.fileName);
+        const { complete, received, expected } = deliveryProgress(job, files);
         await updateDispatchJobStatus(jobId, {
-          status: "completed",
-          completedAt: new Date().toISOString(),
+          status: complete ? "completed" : "dispatched",
+          completedAt: complete ? new Date().toISOString() : undefined,
           outputFileNames: names,
-          detail: `✅ WorkBuddy 企业版已完成${describeDispatchTarget(target)}生成并拉回 ${names.length} 份真实文件：${names.join("、")}`,
-          cliLog: `${logText}\n[DONE] 已全部回显至网页画布。`,
+          detail: `${describeDispatchTarget(target)} 已收到 ${received}/${expected} 份成品：${names.join("、")}`,
+          cliLog: `${logText}\n已收到 ${received}/${expected} 份成品。`,
         });
       } else {
         await updateDispatchJobStatus(jobId, {

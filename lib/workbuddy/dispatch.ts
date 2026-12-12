@@ -4,9 +4,12 @@ import path from "path";
 import crypto from "crypto";
 import { ChildProcess, execFile, spawn } from "child_process";
 import { promisify } from "util";
-import { AppSettings, PageLayoutMode, Project, isTeacherFreeMeal, isTeacherFreeTicket } from "@/types/project";
+import { AppSettings, PageLayoutMode, Project, effectiveTheme, isTeacherFreeMeal, isTeacherFreeTicket } from "@/types/project";
+import { artifactBelongsToProject } from "./artifactMatch";
+import { deliveryTargets } from "./artifactWriter.cjs";
 import {
   WorkBuddyArtifact,
+  WorkBuddyFileFormat,
   WorkBuddyDispatchJob,
   WorkBuddyDispatchMode,
   WorkBuddyDispatchTarget,
@@ -17,7 +20,6 @@ import {
   invalidateWorkBuddySnapshotCache,
   saveWorkBuddyArtifact,
   scanWorkBuddyInbox,
-  stampWorkBuddyArtifactsProject,
 } from "./bridge";
 import {
   describeDispatchTarget,
@@ -132,18 +134,8 @@ function describePageLayout(mode: PageLayoutMode): string {
   return getPageLayoutSpec(mode).description;
 }
 
-function targetMatchesArtifact(
-  artifactTarget: WorkBuddyTarget,
-  dispatchTarget: WorkBuddyDispatchTarget
-): boolean {
-  if (dispatchTarget === "all") return true;
-  if (dispatchTarget === "proposal") return artifactTarget === "proposal";
-  if (dispatchTarget === "handbook_student") return artifactTarget === "handbook_student";
-  if (dispatchTarget === "handbook_teacher") return artifactTarget === "handbook_teacher";
-  if (dispatchTarget === "handbook_both") {
-    return artifactTarget === "handbook_student" || artifactTarget === "handbook_teacher";
-  }
-  return false;
+function targetMatchesArtifact(artifactTarget: WorkBuddyTarget, dispatchTarget: WorkBuddyDispatchTarget): boolean {
+  return deliveryTargets(dispatchTarget).includes(artifactTarget);
 }
 
 function userExplicitlyWantsPhotographicHandbook(project: Project, customNote?: string): boolean {
@@ -190,12 +182,14 @@ async function extractPdfTextWithPython(pdfPath: string): Promise<string> {
  * 确保视觉重塑或重新生成时 100% 保留原有业务细节、分时段行程、表格与条款，绝不丢内容！
  */
 async function exportSourceContentToPreserve(params: {
+  jobId: string;
   project: Project;
   target: WorkBuddyDispatchTarget;
   sourceArtifactFileName?: string;
 }): Promise<SourceContentPack | null> {
   const { project, target, sourceArtifactFileName } = params;
-  const { contextDir, inboxDir } = getWorkBuddyPaths();
+  const { contextDir: root, inboxDir } = getWorkBuddyPaths();
+  const contextDir = path.join(root, params.jobId);
   const blocks: string[] = [];
   const sources: string[] = [];
   const MAX_BLOCK_CHARS = 36_000;
@@ -247,18 +241,10 @@ async function exportSourceContentToPreserve(params: {
     const snap = await scanWorkBuddyInbox();
     const candidates: WorkBuddyArtifact[] = [];
 
-    if (sourceArtifactFileName) {
-      const exact = snap.artifacts.find((a) => a.fileName === sourceArtifactFileName);
-      if (exact) candidates.push(exact);
-    }
-
-    // 若用户点击的是「已重塑」文件，同时也把同项目非重塑的原始文件纳入提取，彻底杜绝多次重塑内容衰减！
-    const sameProjectTarget = snap.artifacts.filter(
-      (a) =>
-        targetMatchesArtifact(a.target, target) &&
-        !candidates.some((c) => c.fileName === a.fileName) &&
-        (a.fileName.includes(project.name) || candidates.length === 0)
-    );
+    const eligible = snap.artifacts.filter(a => artifactBelongsToProject(a, project) && targetMatchesArtifact(a.target, target));
+    const exact = eligible.find(a => a.fileName === sourceArtifactFileName);
+    if (exact) candidates.push(exact);
+    const sameProjectTarget = eligible.filter(a => a !== exact);
     for (const art of sameProjectTarget.slice(0, 2)) {
       candidates.push(art);
     }
@@ -618,6 +604,11 @@ function buildVisualRemodelSectionLines(params: {
   return lines;
 }
 
+function outputPrefix(project: Project, target: WorkBuddyTarget, remodel?: boolean) {
+  const label = { proposal: "研学方案", handbook_student: "研学手册", handbook_teacher: "教师带队手册" }[target];
+  return `${project.name.replace(/[\\/:*?"<>|]/g, "_")}_${label}${remodel ? "_视觉重塑" : ""}`;
+}
+
 function buildSelfContainedCloudPrompt(params: {
   project: Project;
   settings: AppSettings;
@@ -695,7 +686,7 @@ function buildSelfContainedCloudPrompt(params: {
           isTeacherFreeTicket(f) ? "老师免费" : "师生全员计费"
         }；交通大巴：${f.teacherFreeTransport ? "老师费用全免" : "师生全员分摊交通费用"}`,
     `- **研学路线与时间**：${f.departure || "待定"} → ${f.destination || "待定"}（${f.startDate} 至 ${f.endDate}，共 ${f.days} 天 ${Math.max(0, f.days - 1)} 晚）`,
-    `- **课程主线**：${f.courseTheme || "综合实践"}${f.customTheme ? `（${f.customTheme}）` : ""}`,
+    `- **课程主线**：${effectiveTheme(f) || "综合实践"}`,
     omitCommercialData
       ? ""
       : `- **目标预算**：${f.budgetType === "per_person" ? "学生人均" : "项目总额"} ¥${f.budgetAmount}`,
@@ -848,9 +839,7 @@ function buildSelfContainedCloudPrompt(params: {
           .join(" / ")} 文件！**`
       : "";
 
-  // 视觉重塑使用独立后缀保存，既立即展示最新版本，又绝不破坏用户原有旧版文件！
   const remodelSuffix = visualRemodel ? "_视觉重塑" : "";
-
   if (isLocalCli && inboxDir) {
     const fileHints: string[] = [];
     const pushFormatHints = (basePrefix: string, layoutMode: PageLayoutMode) => {
@@ -900,14 +889,8 @@ function buildSelfContainedCloudPrompt(params: {
       }
     };
 
-    if (target === "proposal" || target === "all") {
-      pushFormatHints(`${project.name}_研学方案${remodelSuffix}`, proposalLayout);
-    }
-    if (target === "handbook_student" || target === "handbook_both" || target === "all") {
-      pushFormatHints(`${project.name}_研学手册${remodelSuffix}`, handbookLayout);
-    }
-    if (target === "handbook_teacher" || target === "handbook_both") {
-      pushFormatHints(`${project.name}_教师带队手册${remodelSuffix}`, handbookLayout);
+    for (const kind of deliveryTargets(target) as WorkBuddyTarget[]) {
+      pushFormatHints(outputPrefix(project, kind, visualRemodel), kind === "proposal" ? proposalLayout : handbookLayout);
     }
 
     lines.push(
@@ -932,7 +915,7 @@ function buildSelfContainedCloudPrompt(params: {
       layoutMode: activeLayout,
       pageCount: activePageCount,
       days,
-      theme: f.courseTheme === "其它" ? f.customTheme || "综合实践" : f.courseTheme || "研学实践",
+      theme: effectiveTheme(f) || "研学实践",
       slideCount: lockedSlidePlan.length,
       isLocalCli: Boolean(isLocalCli),
       visualRemodel,
@@ -947,14 +930,15 @@ function buildSelfContainedCloudPrompt(params: {
 }
 
 function buildLocalWorkBuddyPrompt(params: {
+  jobId: string;
   project: Project;
   target: WorkBuddyDispatchTarget;
   formats: string[];
   customNote?: string;
   briefMdPath: string;
-  inboxDir: string;
+  sourceContentPack?: SourceContentPack | null;
 }): string {
-  const { project, target, formats, customNote, briefMdPath, inboxDir } = params;
+  const { project, target, formats, customNote, briefMdPath, jobId } = params;
   const f = project.form;
   const targetLabel = describeDispatchTarget(target);
   const formatText = formatDeliverableList(formats);
@@ -985,18 +969,18 @@ function buildLocalWorkBuddyPrompt(params: {
       isTeacherFreeTicket(f) ? "老师免费" : "师生全员计费"
     }；交通大巴：${f.teacherFreeTransport ? "老师免费" : "师生全员分摊交通"}`,
     `- 研学路线与时间：${f.departure || "待定"} → ${f.destination || "待定"}（${f.startDate} 至 ${f.endDate}，共 ${f.days} 天）`,
-    `- 课程主线：${f.courseTheme || "综合实践"}`,
+    `- 课程主线：${effectiveTheme(f) || "综合实践"}`,
     `- 预算标准：${f.budgetType === "per_person" ? "人均" : "总额"} ¥${f.budgetAmount}${
       project.budget ? `（已核算总额 ¥${project.budget.total}，学生人均 ¥${project.budget.perPerson}）` : ""
     }`,
     customNote?.trim() ? `- 补充要求：${customNote.trim()}` : "",
     "",
     `【完整任务书文件】`,
-    `请先调用 MCP 工具 \`get_study_tour_project\`，或直接读取完整任务书：${briefMdPath}`,
+    `请携带 jobId=${jobId} 调用 MCP 工具 \`get_study_tour_project\`，或直接读取任务书：${briefMdPath}`,
+    params.sourceContentPack ? `请保留本任务原始底稿中的业务细节，底稿路径：${params.sourceContentPack.filePath}` : "",
     "",
     `【自动回显交付规范】`,
-    `生成完成后，请将成品文件保存到收件箱目录（或调用 MCP 工具 \`push_study_tour_proposal\` / \`push_study_tour_handbook\`），网页端将在 2.5 秒内自动解析并在画布中实时显示：`,
-    `- 收件箱目录：${inboxDir}`,
+    `请携带 jobId=${jobId} 调用 MCP 工具 \`push_study_tour_proposal\` / \`push_study_tour_handbook\` 或 Webhook 回传。不要直接写入共享收件箱。`,
     ...namingLines,
     isHandbookTarget
       ? pureVectorHandbook
@@ -1031,28 +1015,30 @@ function parseArgsTemplate(template: string, vars: Record<string, string>): stri
  */
 async function runLocalCliPipelineInBackground(params: {
   jobId: string;
-  jobCreatedMs: number;
   input: DispatchRequestInput;
   formats: string[];
   detectedCommand: string;
   detectedVersion?: string;
   exportedBriefMdPath: string;
-  exportedInboxDir: string;
   initialLog: string;
 }) {
   const {
     jobId,
-    jobCreatedMs,
     input,
     formats,
     detectedCommand,
     detectedVersion,
     exportedBriefMdPath,
-    exportedInboxDir,
     initialLog,
   } = params;
   const { project, settings, target, customNote } = input;
-  const { rootDir, syncDir, inboxDir, pendingTaskFilePath, pendingTaskMdPath } = getWorkBuddyPaths();
+  const { rootDir, syncDir } = getWorkBuddyPaths();
+  const taskDir = path.dirname(exportedBriefMdPath);
+  const inboxDir = path.join(taskDir, "outputs");
+  const expectedOutputs = (deliveryTargets(target) as WorkBuddyTarget[]).flatMap(kind =>
+    (formats as WorkBuddyFileFormat[]).map(format => ({
+      target: kind, format, fileName: `${outputPrefix(project, kind, input.visualRemodel)}.${format}`,
+    })));
 
   const isProposalTarget = target === "proposal";
   const activeLayoutMode: PageLayoutMode = isProposalTarget
@@ -1088,6 +1074,7 @@ async function runLocalCliPipelineInBackground(params: {
   try {
     // 阶段 1：提取原有完整底稿，确保零内容丢失
     const sourceContentPack = await exportSourceContentToPreserve({
+      jobId,
       project,
       target,
       sourceArtifactFileName: input.sourceArtifactFileName,
@@ -1151,7 +1138,7 @@ async function runLocalCliPipelineInBackground(params: {
         target: isProposalTarget ? "proposal" : "handbook",
         selectedDocIds: selectedRefIds,
         destination: project.form.destination,
-        courseTheme: project.form.courseTheme,
+        courseTheme: effectiveTheme(project.form),
         days: project.form.days,
         formats,
         ragConfig: {
@@ -1253,12 +1240,17 @@ async function runLocalCliPipelineInBackground(params: {
     const argsTpl = (settings.workBuddyCliArgsTemplate || "-p {{prompt}} -y").trim();
     const cliModel = (settings.workBuddyCliModel || "").trim();
 
+    const pendingTaskMdPath = path.join(taskDir, "task.md");
+    const pendingTaskFilePath = path.join(taskDir, "task.json");
+    await fs.mkdir(inboxDir, { recursive: true });
+    await fs.writeFile(pendingTaskMdPath, prompt);
+    await fs.writeFile(pendingTaskFilePath, JSON.stringify({ id: jobId, projectId: project.id, target, formats, prompt }));
     const rawArgs = parseArgsTemplate(argsTpl, {
       prompt: "__PROMPT_PLACEHOLDER__",
       taskFile: pendingTaskMdPath,
       taskJson: pendingTaskFilePath,
       briefFile: exportedBriefMdPath,
-      inboxDir: exportedInboxDir,
+      inboxDir,
     });
 
     const hasPromptPlaceholder = rawArgs.includes("__PROMPT_PLACEHOLDER__");
@@ -1516,28 +1508,19 @@ async function runLocalCliPipelineInBackground(params: {
           combinedErr
         );
 
-      const snap = await scanWorkBuddyInbox();
-      const newlyWritten = snap.artifacts.filter(
-        (a) => new Date(a.updatedAt).getTime() >= jobCreatedMs
-      );
-
+      const newlyWritten: WorkBuddyArtifact[] = [];
+      for (const output of expectedOutputs) {
+        const filePath = path.join(inboxDir, output.fileName);
+        const stat = await fs.stat(filePath).catch(() => null);
+        if (!stat?.isFile() || !stat.size) continue;
+        if (output.format === "pptx") await smoothAllScrimsInPptxFile(filePath).catch(() => {});
+        newlyWritten.push(await saveWorkBuddyArtifact({
+          ...output, projectId: project.id, jobId, source: "codebuddy_cli",
+          base64: (await fs.readFile(filePath)).toString("base64"),
+        }));
+      }
       if (newlyWritten.length > 0) {
-        appendLog("✨ 成品文件已落盘，正在执行原生渐变平滑优化与演播厅回显核验...");
-        await updateDispatchJobStatus(jobId, {
-          detail: "✨ 成品已落盘，正在执行原生渐变平滑与演播厅回显核验...",
-          cliLog: logBuf.slice(-14_000),
-        });
-        // 标记项目归属：CLI 直接落盘的文件未经 saveWorkBuddyArtifact，需补上 projectId 防止跨项目串场
-        await stampWorkBuddyArtifactsProject(
-          newlyWritten.map((a) => a.fileName),
-          project.id
-        ).catch(() => {});
-        // 自动后处理：把所有新生成 .pptx 中因叠放两块半透明矩形产生的硬切涂层分界线无损升级为平滑原生 OOXML 线性渐变
-        for (const art of newlyWritten) {
-          if (art.fileName.toLowerCase().endsWith(".pptx")) {
-            await smoothAllScrimsInPptxFile(path.join(inboxDir, art.fileName)).catch(() => {});
-          }
-        }
+        const complete = newlyWritten.length === expectedOutputs.length;
         // 失效桥接快照缓存，确保下一次前端同步在“同一帧”同时拿到已盖章成品 + completed 状态，杜绝闪现空白初始卡
         invalidateWorkBuddySnapshotCache();
         const names = newlyWritten.map((a) => a.fileName);
@@ -1550,10 +1533,10 @@ async function runLocalCliPipelineInBackground(params: {
                 imageWarning ? `（${imageWarning}）` : ""
               }`;
         await updateDispatchJobStatus(jobId, {
-          status: "completed",
-          completedAt: new Date().toISOString(),
+          status: complete ? "completed" : "failed",
+          completedAt: complete ? new Date().toISOString() : undefined,
           outputFileNames: names,
-          detail: completionSummary,
+          detail: complete ? completionSummary : `仅收到 ${names.length}/${expectedOutputs.length} 份指定成品，请重试未完成的版本或格式。`,
           cliLog: `${logBuf}\n[DONE] 已自动回显至网页画布：${names.join("、")}`,
         });
         invalidateWorkBuddySnapshotCache();
@@ -1582,7 +1565,7 @@ async function runLocalCliPipelineInBackground(params: {
       }
 
       const cleanOut = (assistantTextAll || stdoutAll).trim();
-      if (formats.includes("md") && cleanOut.length >= 200) {
+      if (expectedOutputs.length === 1 && formats.includes("md") && cleanOut.length >= 200) {
         const defaultArtifactTarget: WorkBuddyTarget =
           target === "handbook_teacher"
             ? "handbook_teacher"
@@ -1603,6 +1586,7 @@ async function runLocalCliPipelineInBackground(params: {
           title: `${project.name}（WorkBuddy / CodeBuddy 实测生成）`,
           content: cleanOut,
           source: "codebuddy_cli",
+          jobId,
           projectId: project.id,
         });
         await updateDispatchJobStatus(jobId, {
@@ -1662,10 +1646,12 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
         )
       : project.exportPreferences?.handbookFormats || ["docx", "pptx"];
 
-  const formats = input.formats && input.formats.length > 0 ? input.formats : defaultFormats;
+  const formats = Array.from(new Set(input.formats?.length ? input.formats : defaultFormats));
+  if (!formats.length) throw new Error("请先勾选至少一种交付格式");
 
   // 1. 同步最新项目上下文至本地 context/
-  const exported = await exportProjectContextForWorkBuddy(project, settings);
+  const jobId = `wb_job_${crypto.randomUUID()}`;
+  const exported = await exportProjectContextForWorkBuddy(project, settings, jobId);
   const { inboxDir } = getWorkBuddyPaths();
 
   const isProposalTarget = target === "proposal";
@@ -1677,7 +1663,6 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
     : project.exportPreferences?.handbookPageCount || 0;
 
   const now = new Date().toISOString();
-  const jobId = `wb_job_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`;
 
   // ==================== 默认主模式：CodeBuddy / WorkBuddy CLI 非阻塞极速派发 ====================
   if (mode === "cli") {
@@ -1702,6 +1687,8 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
 
     const cliJob: WorkBuddyDispatchJob = {
       id: jobId,
+      briefMdPath: exported.briefMdPath,
+      briefJsonPath: exported.briefJsonPath,
       projectId: project.id,
       projectName: project.name,
       target,
@@ -1726,16 +1713,13 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
       return cliJob;
     }
 
-    const jobCreatedMs = new Date(now).getTime() - 2000;
     void runLocalCliPipelineInBackground({
       jobId,
-      jobCreatedMs,
       input,
       formats,
       detectedCommand: detected.detectedCommand,
       detectedVersion: detected.version,
       exportedBriefMdPath: exported.briefMdPath,
-      exportedInboxDir: exported.inboxDir,
       initialLog: initHeader,
     });
 
@@ -1763,7 +1747,7 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
       target: isProposalTarget ? "proposal" : "handbook",
       selectedDocIds: selectedRefIds,
       destination: project.form.destination,
-      courseTheme: project.form.courseTheme,
+      courseTheme: effectiveTheme(project.form),
       days: project.form.days,
       formats,
       ragConfig: {
@@ -1772,6 +1756,7 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
       },
     }).catch(() => [] as MaterializedReferencePack[]),
     exportSourceContentToPreserve({
+      jobId,
       project,
       target,
       sourceArtifactFileName: input.sourceArtifactFileName,
@@ -1800,11 +1785,14 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
           formats,
           customNote,
           briefMdPath: exported.briefMdPath,
-          inboxDir: exported.inboxDir,
+          sourceContentPack,
+          jobId,
         });
 
   const baseJob: WorkBuddyDispatchJob = {
     id: jobId,
+    briefMdPath: exported.briefMdPath,
+    briefJsonPath: exported.briefJsonPath,
     projectId: project.id,
     projectName: project.name,
     target,
@@ -1920,7 +1908,6 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
     callback: {
       webhookUrl: `${callbackBase}/api/workbuddy/webhook`,
       dispatchStatusUrl: `${callbackBase}/api/workbuddy/dispatch`,
-      inboxDir: exported.inboxDir,
     },
   };
 

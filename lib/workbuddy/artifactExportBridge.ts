@@ -63,13 +63,12 @@ export async function readBestWorkBuddyArtifactBuffer(params: {
 }
 
 /**
- * 将已生成的 WorkBuddy 成品（如 .pptx / .docx / .md）无损转为 StudyDocument，
- * 让用户在只有 WorkBuddy 成品时也能一键导出 Word / Markdown / PDF，绝不报错“未生成”！
+ * 仅将存在可提取正文的 WorkBuddy 成品转为 StudyDocument，不能把来源文件名当正文交付。
  */
 export function buildStudyDocFromWorkBuddyArtifact(
   artifact: WorkBuddyArtifact,
   fallbackTitle: string
-): StudyDocument {
+): StudyDocument | null {
   const now = artifact.updatedAt || new Date().toISOString();
   let sections: DocumentSection[] = [];
 
@@ -96,16 +95,7 @@ export function buildStudyDocFromWorkBuddyArtifact(
       },
     ];
   } else {
-    sections = [
-      {
-        id: "wb_sec_1",
-        key: "summary",
-        title: artifact.title || fallbackTitle,
-        content: `# ${artifact.title || fallbackTitle}\n\n来源文件：${artifact.fileName}`,
-        status: "done" as const,
-        updatedAt: now,
-      },
-    ];
+    return null;
   }
 
   return {

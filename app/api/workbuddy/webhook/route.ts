@@ -1,26 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs/promises";
-import path from "path";
 import { saveWorkBuddyArtifact, scanWorkBuddyInbox } from "@/lib/workbuddy/bridge";
-import { getWorkBuddyPaths } from "@/lib/workbuddy/jobs";
+import { readDispatchJobs } from "@/lib/workbuddy/jobs";
+import { deliveryTargets } from "@/lib/workbuddy/artifactWriter.cjs";
 import { WorkBuddyFileFormat, WorkBuddySource, WorkBuddyTarget } from "@/types/workbuddy";
 
 export const runtime = "nodejs";
 
-/**
- * 外部回传未显式携带 projectId 时，尝试从最近一次派发时导出的项目任务书推断归属。
- * 回传通常紧随派发，归属大概率正确；无法推断则返回 undefined（按存量文件走文件名启发式匹配）。
- */
-async function inferProjectIdFromLatestBrief(): Promise<string | undefined> {
-  try {
-    const { contextDir } = getWorkBuddyPaths();
-    const raw = await fs.readFile(path.join(contextDir, "current-project-brief.json"), "utf-8");
-    const parsed = JSON.parse(raw) as { projectId?: string };
-    return typeof parsed.projectId === "string" && parsed.projectId ? parsed.projectId : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -43,12 +28,19 @@ export async function POST(req: NextRequest) {
       base64?: string;
       source?: WorkBuddySource;
       projectId?: string;
+      jobId?: string;
     };
 
     const target: WorkBuddyTarget = body.target || "proposal";
     const format: WorkBuddyFileFormat = body.format || (body.base64 ? "docx" : "md");
     const source: WorkBuddySource = body.source || "webhook";
-    const projectId = body.projectId?.trim() || (await inferProjectIdFromLatestBrief());
+    const jobId = body.jobId?.trim();
+    const job = jobId ? (await readDispatchJobs()).find(j => j.id === jobId) : undefined;
+    const projectId = body.projectId?.trim() || job?.projectId;
+    if (!projectId || (jobId && (!job || job.projectId !== projectId || !deliveryTargets(job.target).includes(target) ||
+      (job.formats?.length && !job.formats.includes(format))))) {
+      throw new Error("请提供匹配的 jobId、目标和格式；非任务回传请指定 projectId");
+    }
 
     const artifact = await saveWorkBuddyArtifact({
       target,
@@ -59,6 +51,7 @@ export async function POST(req: NextRequest) {
       base64: body.base64,
       source,
       projectId,
+      jobId,
     });
 
     const snapshot = await scanWorkBuddyInbox();

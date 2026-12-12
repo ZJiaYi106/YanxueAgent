@@ -3,6 +3,7 @@ import { AppSettings, Project, StudyDocument } from "@/types/project";
 import {
   buildBudgetExcelBuffer,
   buildProjectAllZipBuffer,
+  MissingDeliverableError,
   buildStudyDocumentDocx,
   buildStudyDocumentMarkdown,
   buildStudyDocumentPptx,
@@ -279,6 +280,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "不支持的导出格式" }, { status: 400 });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "导出失败";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: err instanceof MissingDeliverableError ? 422 : 500 });
   }
 }

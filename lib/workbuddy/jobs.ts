@@ -3,6 +3,7 @@ import os from "os";
 import path from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
+import { deliveryProgress, withFileLock } from "./artifactWriter.cjs";
 import {
   WorkBuddyArtifact,
   WorkBuddyCliStatus,
@@ -10,7 +11,6 @@ import {
   WorkBuddyDispatchTarget,
   WorkBuddyEnterpriseEnvStatus,
   WorkBuddyJobStatus,
-  WorkBuddyTarget,
 } from "@/types/workbuddy";
 
 const execFileAsync = promisify(execFile);
@@ -56,7 +56,11 @@ export async function ensureWorkBuddyDirs() {
 let jobsWriteQueue: Promise<unknown> = Promise.resolve();
 
 function enqueueJobsOp<T>(fn: () => Promise<T>): Promise<T> {
-  const next = jobsWriteQueue.then(fn, fn);
+  const run = async (): Promise<T> => {
+    await ensureWorkBuddyDirs();
+    return withFileLock(getWorkBuddyPaths().jobsFilePath, fn);
+  };
+  const next = jobsWriteQueue.then(run, run);
   jobsWriteQueue = next.then(
     () => undefined,
     () => undefined
@@ -90,7 +94,7 @@ export async function writeDispatchJobs(jobs: WorkBuddyDispatchJob[]) {
 
 export async function writePendingTaskFiles(job: WorkBuddyDispatchJob | null) {
   await ensureWorkBuddyDirs();
-  const { pendingTaskFilePath, pendingTaskMdPath, inboxDir, contextDir } = getWorkBuddyPaths();
+  const { pendingTaskFilePath, pendingTaskMdPath, contextDir } = getWorkBuddyPaths();
 
   if (!job) {
     await fs.writeFile(
@@ -106,6 +110,7 @@ export async function writePendingTaskFiles(job: WorkBuddyDispatchJob | null) {
     return;
   }
 
+  const briefMdPath = job.briefMdPath || path.join(contextDir, job.id, "current-project-brief.md");
   const taskEnvelope = {
     status: job.status,
     updatedAt: job.updatedAt,
@@ -117,14 +122,13 @@ export async function writePendingTaskFiles(job: WorkBuddyDispatchJob | null) {
       formats: job.formats,
       mode: job.mode,
       createdAt: job.createdAt,
-      briefJsonPath: path.join(contextDir, "current-project-brief.json"),
-      briefMdPath: path.join(contextDir, "current-project-brief.md"),
-      inboxDir,
+      briefJsonPath: job.briefJsonPath || path.join(path.dirname(briefMdPath), "current-project-brief.json"),
+      briefMdPath,
       prompt: job.prompt,
     },
   };
 
-  await fs.writeFile(pendingTaskFilePath, JSON.stringify(taskEnvelope, null, 2), "utf-8");
+  await atomicWriteFile(pendingTaskFilePath, JSON.stringify(taskEnvelope, null, 2));
 
   const mdContent = [
     `# WorkBuddy 待办研学任务单`,
@@ -135,18 +139,17 @@ export async function writePendingTaskFiles(job: WorkBuddyDispatchJob | null) {
     `- **生成目标**：${describeDispatchTarget(job.target)}`,
     `- **交付格式**：${job.formats.map((f) => f.toUpperCase()).join(" / ")}`,
     `- **提交时间**：${job.createdAt}`,
-    `- **项目任务书路径**：\`${path.join(contextDir, "current-project-brief.md")}\``,
-    `- **回传收件箱目录**：\`${inboxDir}\``,
+    `- **项目任务书路径**：\`${briefMdPath}\``,
     "",
     `## 执行指令`,
     "",
     job.prompt,
     "",
     `## 完成回传规范`,
-    `生成完成后，请将文件直接保存到 \`${inboxDir}\`（或调用 MCP 工具 \`push_study_tour_proposal\` / \`push_study_tour_handbook\`），网页端将在 2.5 秒内自动识别完成状态并实时渲染展示。`,
+    `回传每份成品时携带 jobId=${job.id}，使用 MCP 工具或 Webhook，不要直写共享收件箱。`,
   ].join("\n");
 
-  await fs.writeFile(pendingTaskMdPath, mdContent, "utf-8");
+  await atomicWriteFile(pendingTaskMdPath, mdContent);
 }
 
 export function describeDispatchTarget(target: WorkBuddyDispatchTarget): string {
@@ -234,25 +237,7 @@ export async function deleteDispatchJob(jobId?: string): Promise<WorkBuddyDispat
   });
 }
 
-function artifactMatchesDispatchTarget(
-  artifactTarget: WorkBuddyTarget,
-  dispatchTarget: WorkBuddyDispatchTarget
-): boolean {
-  if (dispatchTarget === "all") return true;
-  if (dispatchTarget === "proposal") return artifactTarget === "proposal";
-  if (dispatchTarget === "handbook_student") return artifactTarget === "handbook_student";
-  if (dispatchTarget === "handbook_teacher") return artifactTarget === "handbook_teacher";
-  if (dispatchTarget === "handbook_both") {
-    return artifactTarget === "handbook_student" || artifactTarget === "handbook_teacher";
-  }
-  return false;
-}
-
-/**
- * 扫描收件箱产物并自动核销待办任务：
- * 只要 WorkBuddy 把新文件落盘到 inbox/（或经 MCP/Webhook 推送），且更新时间晚于任务提交时间，
- * 即自动将对应任务标记为 completed 并同步更新 pending-task.json。
- */
+/** 仅核销明确绑定任务和项目、且全部目标与格式都已到齐的成品。 */
 export async function reconcileJobsWithArtifacts(
   artifacts: WorkBuddyArtifact[]
 ): Promise<WorkBuddyDispatchJob[]> {
@@ -287,28 +272,11 @@ export async function reconcileJobsWithArtifacts(
         }
       }
 
-      const jobCreatedMs = new Date(job.createdAt).getTime() - 2000;
-      const matched = artifacts.filter((art) => {
-        const artMs = new Date(art.updatedAt).getTime();
-        if (artMs < jobCreatedMs || !artifactMatchesDispatchTarget(art.target, job.target)) {
-          return false;
-        }
-        if (art.projectId && job.projectId && art.projectId !== job.projectId) {
-          return false;
-        }
-        return true;
-      });
-
-      if (matched.length === 0) return job;
-
-      const outputFileNames = matched.map((m) => m.fileName);
-      const receivedFormats = new Set(matched.map((m) => m.format.toLowerCase()));
-      const expectedFormats = (job.formats || []).map((f) => f.toLowerCase());
-      const allExpectedReady =
-        expectedFormats.length === 0 || expectedFormats.every((fmt) => receivedFormats.has(fmt));
-
-      if (!allExpectedReady) {
-        const partialDetail = `已收到 ${matched.length}/${expectedFormats.length} 份文件（${outputFileNames.join(
+      const progress = deliveryProgress(job, artifacts);
+      const { outputFileNames } = progress;
+      if (!outputFileNames.length) return job;
+      if (!progress.complete) {
+        const partialDetail = `已收到 ${progress.received}/${progress.expected} 份文件（${outputFileNames.join(
           "、"
         )}），其余勾选格式仍在生成中...`;
         if (job.detail !== partialDetail) {

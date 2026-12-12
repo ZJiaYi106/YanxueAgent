@@ -130,7 +130,6 @@ export function WorkBuddyModal({
   const cliStatus = snapshot?.cliStatus;
   const envStatus = snapshot?.enterpriseEnv;
 
-  const inboxDir = snapshot?.inboxDir || "workbuddy-sync/inbox";
   const pendingTaskFilePath = snapshot?.pendingTaskFilePath || "workbuddy-sync/tasks/pending-task.json";
   const mcpScriptPath = snapshot?.mcpScriptPath || "mcp-server/workbuddy-mcp.mjs";
   const skillFilePath = snapshot?.skillFilePath || "workbuddy-sync/SKILL.md";
@@ -221,7 +220,7 @@ export function WorkBuddyModal({
       ? "自定义 Webhook"
       : "本地任务队列 + /loop";
 
-  const loopCommand = buildWorkBuddyLoopCommand(pendingTaskFilePath, inboxDir);
+  const loopCommand = buildWorkBuddyLoopCommand(pendingTaskFilePath);
 
   const mcpConfigJson = JSON.stringify(
     {
@@ -242,6 +241,7 @@ export function WorkBuddyModal({
   const webhookCurl = `curl -X POST ${webOrigin}/api/workbuddy/webhook \\
   -H "Content-Type: application/json" \\
   -d '{
+    "projectId": "${project.id}",
     "target": "proposal",
     "format": "md",
     "fileName": "${project.name}_研学方案.md",

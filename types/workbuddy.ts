@@ -57,12 +57,15 @@ export interface WorkBuddyArtifact {
   updatedAt: string;
   fileUrl: string;
   projectId?: string;
+  jobId?: string;
   markdown?: string;
   sections?: DocumentSection[];
   slides?: WorkBuddySlidePreview[];
 }
 
 export interface WorkBuddyDispatchJob {
+  briefMdPath?: string;
+  briefJsonPath?: string;
   id: string;
   projectId: string;
   projectName: string;

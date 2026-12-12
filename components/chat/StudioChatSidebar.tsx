@@ -19,7 +19,7 @@ import {
   Crosshair,
 } from "lucide-react";
 import { ChatActionButton, ChatMessage, StepId } from "@/types/project";
-import { useProjectStore } from "@/lib/store/projectStore";
+import { beginProjectRequest, useProjectStore } from "@/lib/store/projectStore";
 import { useStageViewportStore } from "@/lib/store/stageViewportStore";
 import { generateId } from "@/lib/utils";
 import { LiquidIcon } from "@/components/ui/LiquidIcon";
@@ -617,7 +617,6 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
   const userDirectives = useProjectStore((s) => s.getCurrentProject().userDirectives);
 
   const appendMessage = useProjectStore((s) => s.appendMessage);
-  const updateMessage = useProjectStore((s) => s.updateMessage);
   const updateForm = useProjectStore((s) => s.updateForm);
   const updatePlan = useProjectStore((s) => s.updatePlan);
   const updateExportPreferences = useProjectStore((s) => s.updateExportPreferences);
@@ -765,11 +764,14 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
       });
 
       setSending(true);
+      const latestState = useProjectStore.getState();
+      const request = beginProjectRequest("chat");
+      const latestProj = request.project;
+      let writeBaseline = latestProj;
+      const updateSentMessage = (patch: Partial<ChatMessage>) => {
+        useProjectStore.getState().updateProjectMessage(latestProj.id, assistantMsgId, patch);
+      };
       try {
-        const latestState = useProjectStore.getState();
-        const latestProj = latestState.getCurrentProject();
-        // 项目锚定：LLM 往返耗时较长，响应落地时必须写回发出时的项目，防止中途切换项目造成串写
-        const sentProjectId = latestProj.id;
         // 仅本轮图片通过 body.images 传高清图；剥离历史消息里的 base64 缩略图，避免后续请求体膨胀
         const projectForApi = {
           ...latestProj,
@@ -828,12 +830,13 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
             try {
               const evt = JSON.parse(line);
               if (evt.type === "meta") {
-                // 锚定校验：发出后若用户切换了项目，一切写入丢弃，避免跨项目污染
-                const projectDrifted = useProjectStore.getState().currentProjectId !== sentProjectId;
-                if (projectDrifted) {
+                // 只在请求所依据的项目输入仍未变化时应用一批补丁；项目切换（包括切走再切回）会使 token 失效。
+                const canWrite = request.current(writeBaseline);
+                if (!canWrite) {
                   writesDropped = true;
+                  updateSentMessage({ content: "项目或需求已变化，未应用本次回复。请按当前需求重新发送。" });
+                  continue;
                 }
-                const canWrite = !projectDrifted;
                 if (evt.action === "start_project") {
                   setCurrentStep(1);
                 }
@@ -844,23 +847,23 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
                     pptxKind: evt.targetPptxKind ?? undefined,
                   });
                 }
-                if (canWrite && evt.extractedFields && Object.keys(evt.extractedFields).length > 0) {
+                if (evt.extractedFields && Object.keys(evt.extractedFields).length > 0) {
                   updateForm(evt.extractedFields);
                   didUpdateForm = true;
                 }
-                if (canWrite && Array.isArray(evt.priceQuotes) && evt.priceQuotes.length > 0) {
+                if (Array.isArray(evt.priceQuotes) && evt.priceQuotes.length > 0) {
                   applyPriceQuotes(evt.priceQuotes);
                   didUpdateBudget = true;
                 }
-                if (canWrite && Array.isArray(evt.quantityAdjustments) && evt.quantityAdjustments.length > 0) {
+                if (Array.isArray(evt.quantityAdjustments) && evt.quantityAdjustments.length > 0) {
                   applyQuantityAdjustments(evt.quantityAdjustments);
                   didUpdateBudget = true;
                 }
-                if (canWrite && Array.isArray(evt.supplierDirectives) && evt.supplierDirectives.length > 0) {
+                if (Array.isArray(evt.supplierDirectives) && evt.supplierDirectives.length > 0) {
                   const supRes = applySupplierDirectives(evt.supplierDirectives);
                   if (supRes.applied.length > 0) didUpdateSuppliers = true;
                 }
-                if (canWrite && Array.isArray(evt.supplierSelections) && evt.supplierSelections.length > 0) {
+                if (Array.isArray(evt.supplierSelections) && evt.supplierSelections.length > 0) {
                   const st = useProjectStore.getState();
                   const cur = st.getCurrentProject().resources?.selections || [];
                   for (const sup of evt.supplierSelections) {
@@ -870,11 +873,11 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
                     }
                   }
                 }
-                if (canWrite && evt.exportPrefsPatch && Object.keys(evt.exportPrefsPatch).length > 0) {
+                if (evt.exportPrefsPatch && Object.keys(evt.exportPrefsPatch).length > 0) {
                   updateExportPreferences(evt.exportPrefsPatch);
                   didUpdateExportPrefs = true;
                 }
-                if (canWrite && evt.ragReferenceIds) {
+                if (evt.ragReferenceIds) {
                   const cur = useProjectStore.getState().getCurrentProject().exportPreferences;
                   const mergeIds = (base: string[] | undefined, add: string[]) =>
                     Array.from(new Set([...(base || []), ...add]));
@@ -891,10 +894,8 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
                   }
                 }
                 if (evt.updatedPlan) {
-                  if (canWrite) {
-                    updatePlan(evt.updatedPlan, true);
-                    didUpdatePlan = true;
-                  }
+                  updatePlan(evt.updatedPlan, true);
+                  didUpdatePlan = true;
                 }
                 if (evt.updatedExportPreferences) {
                   updateExportPreferences(evt.updatedExportPreferences);
@@ -910,18 +911,21 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
                 if (evt.actionButtons?.length) {
                   pendingButtons = evt.actionButtons;
                 }
-              } else if (evt.type === "delta") {
+                writeBaseline = useProjectStore.getState().getCurrentProject();
+              } else if (!writesDropped && evt.type === "delta") {
                 accumulatedText += evt.content || "";
                 // 节流流式更新（每 ~55ms 刷一次 React），兼顾打字机观感与 60fps 流畅度
                 const now = performance.now();
                 if (now - lastFlushAt >= 55) {
                   lastFlushAt = now;
-                  updateMessage(assistantMsgId, { content: accumulatedText });
+                  updateSentMessage({ content: accumulatedText });
                 }
-              } else if (evt.type === "done") {
-                updateMessage(assistantMsgId, {
+              } else if (!writesDropped && evt.type === "done") {
+                updateSentMessage({
                   content: accumulatedText,
-                  ...(pendingButtons.length > 0 ? { actionButtons: pendingButtons } : {}),
+                  ...(pendingButtons.length > 0 && request.current(writeBaseline)
+                    ? { actionButtons: pendingButtons }
+                    : {}),
                 });
               }
             } catch {
@@ -930,15 +934,18 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
           }
         }
 
-        if (accumulatedText) {
-          updateMessage(assistantMsgId, {
+        if (!writesDropped && accumulatedText) {
+          updateSentMessage({
             content: accumulatedText,
-            ...(pendingButtons.length > 0 ? { actionButtons: pendingButtons } : {}),
+            ...(pendingButtons.length > 0 && request.current(writeBaseline)
+              ? { actionButtons: pendingButtons }
+              : {}),
           });
         }
 
+        if (!request.latest()) return;
         if (writesDropped) {
-          onNotify?.("⚠️ 等待回复期间项目已切换，本次指令未写入任何项目，请重新发送");
+          onNotify?.("⚠️ 等待回复期间项目或需求已变化，本次指令未应用，请重新发送");
         } else if (didUpdatePptStructure) {
           onNotify?.(
             didResetPptStructure
@@ -960,10 +967,10 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
         }
       } catch (err: unknown) {
         const errMsg = err instanceof Error ? err.message : "网络请求异常";
-        updateMessage(assistantMsgId, {
+        updateSentMessage({
           content: `⚠️ 对话请求遇到问题：${errMsg}`,
         });
-        onNotify?.(`对话请求失败：${errMsg}`);
+        if (request.latest()) onNotify?.(`对话请求失败：${errMsg}`);
       } finally {
         setSending(false);
       }
@@ -972,7 +979,6 @@ export const StudioChatSidebar = memo(function StudioChatSidebar({
       sending,
       isBusy,
       appendMessage,
-      updateMessage,
       updateForm,
       updatePlan,
       updateExportPreferences,
