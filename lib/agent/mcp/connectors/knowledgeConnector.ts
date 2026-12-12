@@ -37,12 +37,17 @@ function inferGradesFromAudience(audience: string, title: string): string[] {
  */
 export class RealRagKnowledgeConnector implements KnowledgeConnector {
   private ragCfg: RagClientConfig;
+  private authUser?: { username: string; role: "admin" | "user" };
 
-  constructor(cfg?: RagClientConfig) {
+  constructor(cfg?: RagClientConfig, authUser?: { username: string; role: "admin" | "user" }) {
     this.ragCfg = cfg || {};
+    this.authUser = authUser;
   }
 
   async search(params: SearchKnowledgeParams): Promise<KnowledgeSearchHit[]> {
+    // 研学智库为机构私有知识资产：仅 admin 角色可检索，注册/匿名用户返回空结果
+    if (this.authUser?.role !== "admin") return [];
+
     const baseUrl = resolveRagBaseUrl(this.ragCfg);
     const topK = Math.max(1, params.topK || 5);
     const q = (params.query || "").trim().toLowerCase();
@@ -243,8 +248,11 @@ export class RealRagKnowledgeConnector implements KnowledgeConnector {
 }
 
 export function getKnowledgeConnector(config?: ConnectorRuntimeConfig): KnowledgeConnector {
-  return new RealRagKnowledgeConnector({
-    baseUrl: config?.ragBaseUrl || config?.kbApiBase || undefined,
-    apiToken: config?.ragApiToken || config?.apiToken || undefined,
-  });
+  return new RealRagKnowledgeConnector(
+    {
+      baseUrl: config?.ragBaseUrl || config?.kbApiBase || undefined,
+      apiToken: config?.ragApiToken || config?.apiToken || undefined,
+    },
+    config?.authUser
+  );
 }

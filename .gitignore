@@ -34,6 +34,7 @@ scripts/pdf-slide-renderer
 
 # Local authentication runtime data
 data/auth/users.json
+data/suppliers/users/
 data/auth/*.tmp
 # Local server-persisted studio org profile & traceable long-term memories
 data/studio/

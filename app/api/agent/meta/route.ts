@@ -2,17 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { AppSettings } from "@/types/project";
 import {
   ConnectorRuntimeConfig,
-  getAllRealSuppliers,
   resolveAmapConfig,
   resolveQWeatherConfig,
 } from "@/lib/agent/mcp/connectors";
+import { requireUser, isAdminUser } from "@/lib/auth/currentUser";
+import type { PublicAuthUser } from "@/lib/auth/session";
+import { loadSuppliersForUser } from "@/lib/suppliers/store";
 import { getInitializedToolRegistry } from "@/lib/agent/tools";
 import { resolveRagBaseUrl } from "@/lib/rag/client";
 
 export const dynamic = "force-dynamic";
 
-function buildMetaPayload(connectorCfg?: ConnectorRuntimeConfig) {
-  const suppliers = getAllRealSuppliers();
+async function buildMetaPayload(
+  connectorCfg?: ConnectorRuntimeConfig,
+  user?: PublicAuthUser | null
+) {
+  const suppliers = await loadSuppliersForUser(user);
+  const knowledgeRestricted = !isAdminUser(user);
   const registry = getInitializedToolRegistry();
   const tools = registry.list();
 
@@ -69,9 +75,9 @@ function buildMetaPayload(connectorCfg?: ConnectorRuntimeConfig) {
     {
       id: "knowledge",
       name: "研学智库",
-      status: ragUrl ? "configured" : "unconfigured",
+      status: knowledgeRestricted ? "unconfigured" : ragUrl ? "configured" : "unconfigured",
       source: connectorCfg?.ragBaseUrl ? ("settings" as const) : ("env" as const),
-      detail: ragUrl,
+      detail: knowledgeRestricted ? "机构知识库，当前账号无访问权限" : ragUrl,
     },
     {
       id: "weather",
@@ -102,8 +108,10 @@ function buildMetaPayload(connectorCfg?: ConnectorRuntimeConfig) {
   };
 }
 
-export async function GET() {
-  return NextResponse.json(buildMetaPayload());
+export async function GET(req: NextRequest) {
+  const { user, unauthorized } = await requireUser(req);
+  if (unauthorized) return unauthorized;
+  return NextResponse.json(await buildMetaPayload(undefined, user));
 }
 
 export async function POST(req: NextRequest) {
@@ -119,8 +127,10 @@ export async function POST(req: NextRequest) {
       qweatherApiKey: s?.qweatherApiKey,
       amapApiKey: s?.amapApiKey,
     };
-    return NextResponse.json(buildMetaPayload(connectorCfg));
+    const { user, unauthorized } = await requireUser(req);
+    if (unauthorized) return unauthorized;
+    return NextResponse.json(await buildMetaPayload(connectorCfg, user));
   } catch {
-    return NextResponse.json(buildMetaPayload());
+    return NextResponse.json(await buildMetaPayload());
   }
 }

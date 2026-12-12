@@ -149,12 +149,12 @@ export function LoginForm() {
       </form>
 
       <div className="mt-6 rounded-2xl bg-secondary/90 border border-border/70 px-4 py-3 text-center text-[12px] leading-5 text-muted-foreground">
-        注册功能暂未开放。
+        还没有工作台账号？
         <Link
           href="/register"
           className="ml-1 font-semibold text-accent-foreground hover:text-[#92400E] transition-colors"
         >
-          查看注册说明
+          立即注册
         </Link>
       </div>
     </SpotlightCard>

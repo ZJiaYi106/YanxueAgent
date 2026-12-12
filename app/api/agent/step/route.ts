@@ -16,11 +16,14 @@ import {
   generateFullReviewReport,
 } from "@/lib/agent/reflection";
 import { PROPOSAL_SECTIONS } from "@/lib/agent/prompts";
+import { requireUser } from "@/lib/auth/currentUser";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
+    const { user, unauthorized } = await requireUser(req);
+    if (unauthorized) return unauthorized;
     const body = (await req.json()) as {
       stepAction:
         | "generate_plan"
@@ -56,6 +59,8 @@ export async function POST(req: NextRequest) {
       qweatherApiHost: settings?.qweatherApiHost,
       qweatherApiKey: settings?.qweatherApiKey,
       amapApiKey: settings?.amapApiKey,
+      // 数据隔离身份由服务端会话注入，客户端无权影响
+      authUser: { username: user.username, role: user.role },
     };
 
     if (stepAction === "generate_plan") {

@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { AppSettings } from "@/types/project";
 import {
   ConnectorRuntimeConfig,
-  getAllRealSuppliers,
   getMapConnector,
   getWeatherConnector,
 } from "@/lib/agent/mcp/connectors";
+import { requireUser, isAdminUser } from "@/lib/auth/currentUser";
+import { loadSuppliersForUser } from "@/lib/suppliers/store";
 import { fetchRagDocuments, resolveRagBaseUrl } from "@/lib/rag/client";
 import { testImageGenConnection } from "@/lib/image/nyroImageClient";
 
@@ -21,6 +22,9 @@ export interface ConnectorHealthItem {
 }
 
 export async function POST(req: NextRequest) {
+  const { user, unauthorized } = await requireUser(req);
+  if (unauthorized) return unauthorized;
+  const knowledgeRestricted = !isAdminUser(user);
   const body = (await req.json().catch(() => ({}))) as { settings?: Partial<AppSettings> };
   const s = body?.settings;
 
@@ -36,17 +40,25 @@ export async function POST(req: NextRequest) {
 
   const supplierProbe = async (): Promise<ConnectorHealthItem> => {
     const start = Date.now();
-    const list = getAllRealSuppliers();
+    const list = await loadSuppliersForUser(user);
     return {
       id: "supplier",
       name: "真实供应商库",
       status: list.length > 0 ? "connected" : "unconfigured",
       latencyMs: Date.now() - start,
-      detail: `已加载 ${list.length} 家真实合作单位（data/suppliers.json）`,
+      detail: list.length > 0 ? `已加载 ${list.length} 家合作单位` : "当前账号供应商库为空",
     };
   };
 
   const knowledgeProbe = async (): Promise<ConnectorHealthItem> => {
+    if (knowledgeRestricted) {
+      return {
+        id: "knowledge",
+        name: "研学智库 RAG",
+        status: "unconfigured",
+        detail: "机构知识库，当前账号无访问权限",
+      };
+    }
     const ragCfg = {
       baseUrl: connectorCfg.ragBaseUrl || connectorCfg.kbApiBase || undefined,
       apiToken: connectorCfg.ragApiToken || connectorCfg.apiToken || undefined,

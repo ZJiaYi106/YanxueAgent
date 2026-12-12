@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { AppSettings, Project } from "@/types/project";
 import { WorkBuddyDispatchMode, WorkBuddyDispatchTarget, WorkBuddyJobStatus } from "@/types/workbuddy";
 import { cancelActiveCliJob, dispatchToWorkBuddy } from "@/lib/workbuddy/dispatch";
+import { requireUser } from "@/lib/auth/currentUser";
 import { scanWorkBuddyInbox } from "@/lib/workbuddy/bridge";
 import { deliveryProgress } from "@/lib/workbuddy/artifactWriter.cjs";
 import {
@@ -37,6 +38,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const { user, unauthorized } = await requireUser(req);
+    if (unauthorized) return unauthorized;
     const body = (await req.json()) as {
       project?: Project;
       settings?: AppSettings;
@@ -57,6 +60,8 @@ export async function POST(req: NextRequest) {
     const job = await dispatchToWorkBuddy({
       project: body.project,
       settings: body.settings,
+      // 数据隔离身份由服务端会话注入，客户端无权伪造
+      authUser: { username: user.username, role: user.role },
       target: body.target || "proposal",
       formats: body.formats,
       mode: body.mode,

@@ -111,6 +111,8 @@ export interface DispatchRequestInput {
   visualRemodel?: boolean;
   sourceArtifactFileName?: string;
   callbackBaseUrl?: string;
+  /** 服务端会话注入的登录身份：非 admin 禁止使用机构知识库参考素材 */
+  authUser?: { username: string; role: "admin" | "user" };
 }
 
 interface SourceContentPack {
@@ -1134,18 +1136,20 @@ async function runLocalCliPipelineInBackground(params: {
     }
 
     const [refResult, imgResult] = await Promise.allSettled([
-      materializeRagReferences({
-        target: isProposalTarget ? "proposal" : "handbook",
-        selectedDocIds: selectedRefIds,
-        destination: project.form.destination,
-        courseTheme: effectiveTheme(project.form),
-        days: project.form.days,
-        formats,
-        ragConfig: {
-          baseUrl: settings.ragBaseUrl || settings.kbApiBase || undefined,
-          apiToken: settings.ragApiToken || settings.apiToken || undefined,
-        },
-      }),
+      input.authUser?.role !== "admin"
+        ? Promise.resolve([] as MaterializedReferencePack[])
+        : materializeRagReferences({
+            target: isProposalTarget ? "proposal" : "handbook",
+            selectedDocIds: selectedRefIds,
+            destination: project.form.destination,
+            courseTheme: effectiveTheme(project.form),
+            days: project.form.days,
+            formats,
+            ragConfig: {
+              baseUrl: settings.ragBaseUrl || settings.kbApiBase || undefined,
+              apiToken: settings.ragApiToken || settings.apiToken || undefined,
+            },
+          }),
       shouldGenImages
         ? generateProjectVisualPack({
             project,
@@ -1743,18 +1747,21 @@ export async function dispatchToWorkBuddy(input: DispatchRequestInput): Promise<
   const resolvedImg = resolveImageGenConfig(imgCfg);
 
   const [refResult, sourceContentPack] = await Promise.all([
-    materializeRagReferences({
-      target: isProposalTarget ? "proposal" : "handbook",
-      selectedDocIds: selectedRefIds,
-      destination: project.form.destination,
-      courseTheme: effectiveTheme(project.form),
-      days: project.form.days,
-      formats,
-      ragConfig: {
-        baseUrl: settings.ragBaseUrl || settings.kbApiBase || undefined,
-        apiToken: settings.ragApiToken || settings.apiToken || undefined,
-      },
-    }).catch(() => [] as MaterializedReferencePack[]),
+    (input.authUser?.role !== "admin"
+      ? Promise.resolve([] as MaterializedReferencePack[])
+      : materializeRagReferences({
+          target: isProposalTarget ? "proposal" : "handbook",
+          selectedDocIds: selectedRefIds,
+          destination: project.form.destination,
+          courseTheme: effectiveTheme(project.form),
+          days: project.form.days,
+          formats,
+          ragConfig: {
+            baseUrl: settings.ragBaseUrl || settings.kbApiBase || undefined,
+            apiToken: settings.ragApiToken || settings.apiToken || undefined,
+          },
+        })
+    ).catch(() => [] as MaterializedReferencePack[]),
     exportSourceContentToPreserve({
       jobId,
       project,

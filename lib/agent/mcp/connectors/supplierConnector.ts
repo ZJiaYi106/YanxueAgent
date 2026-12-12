@@ -1,8 +1,6 @@
-import suppliersData from "@/data/suppliers.json";
 import { Supplier } from "@/types/project";
+import { loadSuppliersForUser } from "@/lib/suppliers/store";
 import { ConnectorRuntimeConfig, SearchSupplierParams, SupplierConnector } from "./types";
-
-const realSuppliers = suppliersData as Supplier[];
 
 function normalizeText(str: string): string {
   return str
@@ -11,19 +9,27 @@ function normalizeText(str: string): string {
     .trim();
 }
 
-export function getAllRealSuppliers(): Supplier[] {
-  return realSuppliers;
-}
-
 /**
- * 真实合作单位与供应商库连接器（基于 24 家真实合作单位收款与资质汇总表，无任何模拟兜底或虚假联调）
+ * 真实合作单位与供应商库连接器——按请求用户隔离加载：
+ * admin 角色读机构库（data/suppliers.json），注册用户读各自用户库，未识别身份为空库。
  */
 export class RealSupplierConnector implements SupplierConnector {
+  private authUser?: { username: string; role: "admin" | "user" };
+
+  constructor(authUser?: { username: string; role: "admin" | "user" }) {
+    this.authUser = authUser;
+  }
+
+  private async pool(): Promise<Supplier[]> {
+    return loadSuppliersForUser(this.authUser);
+  }
+
   async listAllSuppliers(): Promise<Supplier[]> {
-    return realSuppliers;
+    return this.pool();
   }
 
   async searchSuppliers(params: SearchSupplierParams): Promise<Supplier[]> {
+    const realSuppliers = await this.pool();
     const cityClean = normalizeText(params.city || "");
     const kw = normalizeText(params.keywords || "");
     const tags = (params.tags || []).map((t) => normalizeText(t)).filter(Boolean);
@@ -96,10 +102,11 @@ export class RealSupplierConnector implements SupplierConnector {
   }
 
   async getSupplierDetail(supplierId: string): Promise<Supplier | null> {
+    const realSuppliers = await this.pool();
     return realSuppliers.find((s) => s.id === supplierId) || null;
   }
 }
 
-export function getSupplierConnector(_config?: ConnectorRuntimeConfig): SupplierConnector {
-  return new RealSupplierConnector();
+export function getSupplierConnector(config?: ConnectorRuntimeConfig): SupplierConnector {
+  return new RealSupplierConnector(config?.authUser);
 }

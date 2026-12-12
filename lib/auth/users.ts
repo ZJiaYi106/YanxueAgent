@@ -23,8 +23,37 @@ export function normalizeUsername(username: string): string {
   return username.trim().toLowerCase();
 }
 
+// 保留用户名：平台/机构管理身份专用，注册通道一律拒绝（不依赖 env 是否配置同名管理员）。
+// normalizeUsername 已做小写归一，比较时大小写不敏感。
+export const RESERVED_USERNAMES: readonly string[] = [
+  "admin",
+  "administrator",
+  "root",
+  "system",
+  "superadmin",
+  "superuser",
+  "operator",
+  "support",
+  "official",
+  "管理员",
+  "系统管理员",
+  "超级管理员",
+  "官方",
+  "客服",
+];
+
+export function isReservedUsername(username: string): boolean {
+  const key = normalizeUsername(username);
+  if (!key) return false;
+  if (RESERVED_USERNAMES.includes(key)) return true;
+  // 兜底：env 管理员账号的用户名无论叫什么，都禁止注册撞名
+  const adminName = normalizeUsername(process.env.AUTH_ADMIN_USERNAME || "admin");
+  return key === adminName;
+}
+
 export function registrationEnabled(): boolean {
-  return process.env.AUTH_REGISTRATION_ENABLED === "true";
+  // 产品默认开放注册；仅在显式配置 AUTH_REGISTRATION_ENABLED=false 时关闭
+  return process.env.AUTH_REGISTRATION_ENABLED !== "false";
 }
 
 export function authConfigured(): boolean {
@@ -97,6 +126,7 @@ export async function createRegisteredUser(input: {
   const username = input.username.trim();
   const usernameError = validateUsername(username);
   if (usernameError) return { ok: false, error: usernameError };
+  if (isReservedUsername(username)) return { ok: false, error: "该用户名为平台预留，请换一个用户名" };
   const passwordError = validatePasswordStrength(input.password);
   if (passwordError) return { ok: false, error: passwordError };
   if (await findUserByUsername(username)) return { ok: false, error: "该用户名已被使用" };

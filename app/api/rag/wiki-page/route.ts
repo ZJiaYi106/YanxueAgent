@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveRagBaseUrl } from "@/lib/rag/client";
+import { requireUser, isAdminUser } from "@/lib/auth/currentUser";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const { user, unauthorized } = await requireUser(req);
+  if (unauthorized) return unauthorized;
+  if (!isAdminUser(user)) {
+    return NextResponse.json({ ok: false, error: "机构知识库，当前账号无访问权限" }, { status: 403 });
+  }
   try {
     const sp = req.nextUrl.searchParams;
     const kind = sp.get("kind") || "topic";

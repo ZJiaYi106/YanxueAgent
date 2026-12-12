@@ -13,7 +13,8 @@ import {
 import { ActiveStageContext } from "@/types/workbuddy";
 import { analyzeUserIntake } from "@/lib/agent/intake";
 import { applyPlanModificationWithLLM, answerPendingQuestionsWithLLM, applyPendingQuestionAnswers } from "@/lib/agent/planner";
-import { getAllRealSuppliers } from "@/lib/agent/mcp/connectors/supplierConnector";
+import { requireUser, isAdminUser } from "@/lib/auth/currentUser";
+import { loadSuppliersForUser } from "@/lib/suppliers/store";
 import { getInitializedToolRegistry } from "@/lib/agent/tools";
 import { serializeWorkingMemory } from "@/lib/agent/memory";
 import { renderPrompt, SYSTEM_PROMPT } from "@/lib/agent/prompts";
@@ -106,6 +107,9 @@ function inferPptxKindFromFileName(fileName: string | null | undefined): "handbo
 
 export async function POST(req: NextRequest) {
   try {
+    const { user, unauthorized } = await requireUser(req);
+    if (unauthorized) return unauthorized;
+    const knowledgeRestricted = !isAdminUser(user);
     const body = (await req.json()) as {
       message: string;
       project: Project;
@@ -169,6 +173,8 @@ export async function POST(req: NextRequest) {
       qweatherApiHost: settings?.qweatherApiHost,
       qweatherApiKey: settings?.qweatherApiKey,
       amapApiKey: settings?.amapApiKey,
+      // 数据隔离身份由服务端会话注入，客户端传入的 settings 无权影响
+      authUser: { username: user.username, role: user.role },
     };
 
     // 提取真实有效的历史对话上下文（过滤掉前端刚插入的空助手占位消息）
@@ -568,7 +574,7 @@ export async function POST(req: NextRequest) {
       // RAG 参考样板：服务端直接按名称匹配文档库，产出具体引用 id
       if (writePlan.ragReferenceNames.length > 0) {
         try {
-          const docsResp = await fetchRagDocuments({ baseUrl: connectorCfg.ragBaseUrl });
+          const docsResp = knowledgeRestricted ? { documents: [] } : await fetchRagDocuments({ baseUrl: connectorCfg.ragBaseUrl });
           const docs = docsResp.documents || [];
           const refPatch: { proposal: string[]; handbook: string[] } = { proposal: [], handbook: [] };
           for (const nameKey of writePlan.ragReferenceNames) {
@@ -707,7 +713,7 @@ export async function POST(req: NextRequest) {
       quantityAdjustments = writePlan.quantityAdjustments;
       // 供应商指令直连真实合作供应商库（/api/suppliers 同源）——不再依赖已勾选集合，解决「库有24家却说未生成」的鸡生蛋问题
       if ((writePlan.supplierDirectives || []).length > 0) {
-        const catalog = getAllRealSuppliers();
+        const catalog = await loadSuppliersForUser(user);
         const norm = (s: string) => s.replace(/[\s·・、，,。？?（）()「」【】]/g, "").toLowerCase();
         // 清掉 writePlan 基于已勾选集合的误判 diff，以目录匹配结果重建
         writePlan.diffs = writePlan.diffs.filter((d) => d.kind !== "supplier");

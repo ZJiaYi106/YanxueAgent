@@ -7,11 +7,26 @@ import {
   resolveRagBaseUrl,
 } from "@/lib/rag/client";
 import { materializeRagReferences } from "@/lib/rag/referenceExtractor";
+import { requireUser, isAdminUser } from "@/lib/auth/currentUser";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const { user, unauthorized } = await requireUser(req);
+  if (unauthorized) return unauthorized;
+  // 研学智库为机构私有知识资产：非 admin 账号返回空库（前端按空态展示）
+  if (!isAdminUser(user)) {
+    return NextResponse.json({
+      ok: true,
+      restricted: true,
+      totalCount: 0,
+      indexedCount: 0,
+      wikiCompiledCount: 0,
+      recommendedIds: [],
+      documents: [],
+    });
+  }
   try {
     const sp = req.nextUrl.searchParams;
     const baseUrl = sp.get("baseUrl") || undefined;
